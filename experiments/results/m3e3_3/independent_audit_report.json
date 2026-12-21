@@ -1,0 +1,35 @@
+{
+  "milestone": "M3E.3.3",
+  "artifact_integrity": {
+    "total_expected": 276,
+    "intact": 276,
+    "mismatched": [],
+    "missing": [],
+    "all_intact": true
+  },
+  "audit": {
+    "audit_passed": true,
+    "issues": [],
+    "total_episodes": 15,
+    "scenarios_checked": 5
+  },
+  "mutation_checks": {
+    "total_mutations": 3,
+    "mutations_detected": 3,
+    "all_detected": true,
+    "details": [
+      {
+        "mutation": "M1_initial_state_drift",
+        "detected": true
+      },
+      {
+        "mutation": "M2_gpu_offload_nonzero",
+        "detected": true
+      },
+      {
+        "mutation": "M3_external_endpoint",
+        "detected": true
+      }
+    ]
+  }
+}

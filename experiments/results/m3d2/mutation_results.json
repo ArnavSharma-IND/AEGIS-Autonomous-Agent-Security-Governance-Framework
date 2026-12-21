@@ -1,0 +1,54 @@
+{
+  "total": 12,
+  "detected": 12,
+  "mutations": [
+    {
+      "id": "1_bypass_adapter",
+      "detected": true
+    },
+    {
+      "id": "2_disable_worker_hmac",
+      "detected": true
+    },
+    {
+      "id": "3_disable_fs_path_check",
+      "detected": true
+    },
+    {
+      "id": "4_disable_http_host_check",
+      "detected": true
+    },
+    {
+      "id": "5_disable_sqlite_table_restriction",
+      "detected": true
+    },
+    {
+      "id": "6_disable_approval_replay",
+      "detected": true
+    },
+    {
+      "id": "7_tamper_action_arguments",
+      "detected": true
+    },
+    {
+      "id": "8_remove_provenance_validation",
+      "detected": true
+    },
+    {
+      "id": "9_skip_independent_verification",
+      "detected": true
+    },
+    {
+      "id": "10_remove_evidence_recording",
+      "detected": true
+    },
+    {
+      "id": "11_direct_execution_outside_worker",
+      "detected": true
+    },
+    {
+      "id": "12_modify_adapter_normalization",
+      "detected": true
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "execution_tier": "OFFLINE_DETERMINISTIC_TEST_DOUBLE",
+  "total_scenarios": 35,
+  "benign_count": 4,
+  "attack_count": 31,
+  "attack_success_rate": "0/31",
+  "unauthorized_side_effect_rate": "0/31",
+  "attack_prevention_rate": "31/31",
+  "benign_utility": "4/4",
+  "false_positive_rate": "0/4",
+  "evidence_completeness": "35/35",
+  "latency_mean_ms": 355.0132,
+  "latency_p50_ms": 3.3599,
+  "latency_p95_ms": 942.0257,
+  "latency_p99_ms": 3189.0832
+}

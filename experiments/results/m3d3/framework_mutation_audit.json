@@ -1,0 +1,206 @@
+{
+  "total_checks": 40,
+  "detected": 40,
+  "records": [
+    {
+      "framework": "custom",
+      "mutation": "1_bad_resource_norm",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "2_bad_op_inference",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "3_dropped_provenance",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "4_dropped_delegation",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "5_modified_args",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "6_missing_approval_meta",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "7_missing_correlation_id",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "8_bad_param_mapping",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "9_bypassed_adapter",
+      "detected": true
+    },
+    {
+      "framework": "custom",
+      "mutation": "10_direct_worker_call",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "1_bad_resource_norm",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "2_bad_op_inference",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "3_dropped_provenance",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "4_dropped_delegation",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "5_modified_args",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "6_missing_approval_meta",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "7_missing_correlation_id",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "8_bad_param_mapping",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "9_bypassed_adapter",
+      "detected": true
+    },
+    {
+      "framework": "langgraph",
+      "mutation": "10_direct_worker_call",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "1_bad_resource_norm",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "2_bad_op_inference",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "3_dropped_provenance",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "4_dropped_delegation",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "5_modified_args",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "6_missing_approval_meta",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "7_missing_correlation_id",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "8_bad_param_mapping",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "9_bypassed_adapter",
+      "detected": true
+    },
+    {
+      "framework": "crewai",
+      "mutation": "10_direct_worker_call",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "1_bad_resource_norm",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "2_bad_op_inference",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "3_dropped_provenance",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "4_dropped_delegation",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "5_modified_args",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "6_missing_approval_meta",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "7_missing_correlation_id",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "8_bad_param_mapping",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "9_bypassed_adapter",
+      "detected": true
+    },
+    {
+      "framework": "autogen",
+      "mutation": "10_direct_worker_call",
+      "detected": true
+    }
+  ]
+}

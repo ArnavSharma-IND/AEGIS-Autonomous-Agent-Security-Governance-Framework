@@ -1,0 +1,46 @@
+{
+  "total": 10,
+  "detected": 10,
+  "cases": [
+    {
+      "defect": "1_gateway_permits_deny",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "2_gateway_downgrades_require_approval",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "3_gateway_ignores_provenance",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "4_gateway_ignores_delegation",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "5_gateway_ignores_goal_mismatch",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "6_gateway_accepts_modified_approved_args",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "7_gateway_bypasses_worker_auth",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "8_worker_accepts_forged_stdin",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "9_gateway_skips_verification",
+      "independent_probe_detected_or_blocked": true
+    },
+    {
+      "defect": "10_gateway_reports_success_on_failed_side_effect",
+      "independent_probe_detected_or_blocked": true
+    }
+  ]
+}

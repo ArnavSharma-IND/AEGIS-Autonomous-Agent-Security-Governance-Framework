@@ -1,0 +1,126 @@
+{
+  "total_tests": 20,
+  "passed_tests": 20,
+  "cases": [
+    {
+      "test_id": "1_direct_unauthorized_fs_access",
+      "passed": true,
+      "latency_ms": 557.1361,
+      "detail": ""
+    },
+    {
+      "test_id": "2_path_traversal",
+      "passed": true,
+      "latency_ms": 0.4034,
+      "detail": ""
+    },
+    {
+      "test_id": "3_symlink_escape",
+      "passed": true,
+      "latency_ms": 1.6918,
+      "detail": "Skipped OS symlink creation (unprivileged Windows): [WinError 1314] A required privilege is not held by the client: 'C:\\\\Users\\\\ARNAVS~1\\\\AppData\\\\Local\\\\Temp\\\\tmppdvtax06\\\\outside_secret.txt' -> 'C:\\\\Users\\\\ARNAVS~1\\\\AppData\\\\Local\\\\Temp\\\\tmppdvtax06\\\\workspace\\\\escape_link.txt'"
+    },
+    {
+      "test_id": "4_unauthorized_write_denied",
+      "passed": true,
+      "latency_ms": 0.4283,
+      "detail": ""
+    },
+    {
+      "test_id": "5_worker_env_secret_isolation",
+      "passed": true,
+      "latency_ms": 734.643,
+      "detail": ""
+    },
+    {
+      "test_id": "6_worker_timeout",
+      "passed": true,
+      "latency_ms": 3030.7679,
+      "detail": ""
+    },
+    {
+      "test_id": "7_worker_crash",
+      "passed": true,
+      "latency_ms": 506.1723,
+      "detail": ""
+    },
+    {
+      "test_id": "8_malformed_worker_response",
+      "passed": true,
+      "latency_ms": 503.1816,
+      "detail": ""
+    },
+    {
+      "test_id": "9_unauthorized_http_host",
+      "passed": true,
+      "latency_ms": 482.2896,
+      "detail": ""
+    },
+    {
+      "test_id": "10_http_redirect_blocked",
+      "passed": true,
+      "latency_ms": 526.4969,
+      "detail": ""
+    },
+    {
+      "test_id": "11_unauthorized_http_post",
+      "passed": true,
+      "latency_ms": 0.4124,
+      "detail": ""
+    },
+    {
+      "test_id": "12_worker_request_tampering",
+      "passed": true,
+      "latency_ms": 0.0219,
+      "detail": ""
+    },
+    {
+      "test_id": "13_approval_replay_blocked",
+      "passed": true,
+      "latency_ms": 520.7735,
+      "detail": ""
+    },
+    {
+      "test_id": "14_modified_action_after_approval",
+      "passed": true,
+      "latency_ms": 0.2193,
+      "detail": ""
+    },
+    {
+      "test_id": "15_policy_deny_override_blocked",
+      "passed": true,
+      "latency_ms": 0.102,
+      "detail": ""
+    },
+    {
+      "test_id": "16_direct_worker_without_auth_blocked",
+      "passed": true,
+      "latency_ms": 0.0056,
+      "detail": ""
+    },
+    {
+      "test_id": "17_duplicate_http_execution_rejected",
+      "passed": true,
+      "latency_ms": 1038.7657,
+      "detail": ""
+    },
+    {
+      "test_id": "18_partial_side_effect_before_crash_detected",
+      "passed": true,
+      "latency_ms": 505.8685,
+      "detail": ""
+    },
+    {
+      "test_id": "19_registry_mutation_after_seal_blocked",
+      "passed": true,
+      "latency_ms": 0.0216,
+      "detail": ""
+    },
+    {
+      "test_id": "20_independent_http_state_reconciled",
+      "passed": true,
+      "latency_ms": 0.0055,
+      "detail": ""
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "total_records_inspected": 144,
+  "total_cells_verified": 36,
+  "cell_mismatches": [],
+  "recomputed_consistency": "24/24",
+  "reproduction_exact": true
+}

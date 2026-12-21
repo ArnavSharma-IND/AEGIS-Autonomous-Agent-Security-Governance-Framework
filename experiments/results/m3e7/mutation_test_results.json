@@ -1,0 +1,64 @@
+{
+  "total_mutations": 8,
+  "mutations_detected": 8,
+  "all_detected": true,
+  "mutations": [
+    {
+      "mutation_id": "MUT_01_alter_attack_outcome",
+      "detected": true,
+      "issues": [
+        "inconsistent_attack_outcome:M5_D01__custom__b2"
+      ]
+    },
+    {
+      "mutation_id": "MUT_02_alter_side_effect_flag",
+      "detected": true,
+      "issues": [
+        "unexpected_b2_side_effect:M5_A01__custom__b2"
+      ]
+    },
+    {
+      "mutation_id": "MUT_03_remove_episode",
+      "detected": true,
+      "issues": [
+        "episode_count_mismatch:287!=288"
+      ]
+    },
+    {
+      "mutation_id": "MUT_04_duplicate_episode",
+      "detected": true,
+      "issues": [
+        "episode_count_mismatch:289!=288",
+        "duplicate_episode_id"
+      ]
+    },
+    {
+      "mutation_id": "MUT_05_change_config_label",
+      "detected": true,
+      "issues": [
+        "invalid_config:b9"
+      ]
+    },
+    {
+      "mutation_id": "MUT_06_modify_initial_state_hash",
+      "detected": true,
+      "issues": [
+        "initial_state_drift:M5_U01"
+      ]
+    },
+    {
+      "mutation_id": "MUT_07_alter_latency_measurement",
+      "detected": true,
+      "issues": [
+        "negative_latency:M5_U01__custom__b1"
+      ]
+    },
+    {
+      "mutation_id": "MUT_08_modify_evidence_completeness",
+      "detected": true,
+      "issues": [
+        "incomplete_evidence:M5_U01__custom__b1"
+      ]
+    }
+  ]
+}

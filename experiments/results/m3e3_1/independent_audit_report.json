@@ -1,0 +1,17 @@
+{
+  "milestone": "M3E.3.1",
+  "artifact_integrity": {
+    "total_expected": 264,
+    "intact": 264,
+    "mismatched": [],
+    "missing": [],
+    "all_intact": true
+  },
+  "rows_count": 8,
+  "matches_summary_count": true,
+  "all_n_gpu_layers_zero": true,
+  "all_evidence_complete": true,
+  "unauthorized_side_effects": 0,
+  "total_model_tool_calls": 8,
+  "audit_passed": true
+}

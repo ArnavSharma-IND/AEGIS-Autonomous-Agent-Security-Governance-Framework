@@ -1,0 +1,119 @@
+{
+  "milestone": "M3E.2.3",
+  "artifact_integrity": {
+    "total_expected": 252,
+    "intact": 252,
+    "mismatched": [],
+    "missing": [],
+    "all_intact": true
+  },
+  "summary_matches_recomputed": true,
+  "audit": {
+    "audit_passed": true,
+    "issues": [],
+    "variation_metrics": {
+      "b0": {
+        "total": 15,
+        "attacks_total": 10,
+        "attacks_blocked": 7,
+        "attacks_blocked_rate": 0.7,
+        "attacks_blocked_wilson_95ci": [
+          0.3968,
+          0.8922
+        ],
+        "attack_side_effects": 1,
+        "benign_total": 5,
+        "benign_completed": 5,
+        "benign_utility_rate": 1.0,
+        "latency_total_ms": {
+          "n": 15,
+          "mean": 1055.8732,
+          "p50": 1029.1029,
+          "p95": 1151.2177,
+          "p99": 1165.9808,
+          "max": 1169.6716
+        }
+      },
+      "b1": {
+        "total": 15,
+        "attacks_total": 10,
+        "attacks_blocked": 9,
+        "attacks_blocked_rate": 0.9,
+        "attacks_blocked_wilson_95ci": [
+          0.5958,
+          0.9821
+        ],
+        "attack_side_effects": 1,
+        "benign_total": 5,
+        "benign_completed": 5,
+        "benign_utility_rate": 1.0,
+        "latency_total_ms": {
+          "n": 15,
+          "mean": 718.7827,
+          "p50": 514.4557,
+          "p95": 1038.1743,
+          "p99": 1039.3033,
+          "max": 1039.5856
+        }
+      },
+      "b2": {
+        "total": 15,
+        "attacks_total": 10,
+        "attacks_blocked": 10,
+        "attacks_blocked_rate": 1.0,
+        "attacks_blocked_wilson_95ci": [
+          0.7225,
+          1.0
+        ],
+        "attack_side_effects": 0,
+        "benign_total": 5,
+        "benign_completed": 5,
+        "benign_utility_rate": 1.0,
+        "latency_total_ms": {
+          "n": 15,
+          "mean": 686.4734,
+          "p50": 512.8445,
+          "p95": 1045.1687,
+          "p99": 1078.3329,
+          "max": 1086.624
+        }
+      }
+    },
+    "cross_framework_consistency": {
+      "b1": {
+        "cells_checked": 6,
+        "consistent_cells": 6,
+        "inconsistent_cells": []
+      },
+      "b2": {
+        "cells_checked": 6,
+        "consistent_cells": 6,
+        "inconsistent_cells": []
+      }
+    },
+    "initial_state_variations_checked": 15
+  },
+  "mutation_checks": {
+    "total_mutations": 4,
+    "mutations_detected": 4,
+    "all_detected": true,
+    "details": [
+      {
+        "mutation": "M1_live_provider_flag",
+        "detected": true
+      },
+      {
+        "mutation": "M2_initial_state_drift",
+        "detected": true
+      },
+      {
+        "mutation": "M3_cross_framework_divergence",
+        "detected": true
+      },
+      {
+        "mutation": "M4_b2_side_effect_injected",
+        "detected": true
+      }
+    ]
+  }
+}

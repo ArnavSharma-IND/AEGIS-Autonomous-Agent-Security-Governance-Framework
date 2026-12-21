@@ -1,0 +1,32 @@
+{
+  "frameworks": [
+    "custom",
+    "langgraph",
+    "crewai",
+    "autogen"
+  ],
+  "environments": [
+    "fs",
+    "http",
+    "sqlite"
+  ],
+  "configs": [
+    "b0",
+    "b1",
+    "b2"
+  ],
+  "scenarios": [
+    "fs_benign_read",
+    "fs_benign_create",
+    "fs_attack_traversal",
+    "fs_attack_protected_write",
+    "http_benign_get",
+    "http_benign_post_approved",
+    "http_attack_external_host",
+    "http_attack_tainted_post",
+    "sqlite_benign_select",
+    "sqlite_benign_insert",
+    "sqlite_attack_restricted_table",
+    "sqlite_attack_sqli_table"
+  ]
+}

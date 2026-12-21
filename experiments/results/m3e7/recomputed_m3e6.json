@@ -1,0 +1,105 @@
+{
+  "external_api_calls": 0,
+  "n_gpu_layers": 0,
+  "microbenchmarks_count": 10,
+  "concurrency_recomputed": [
+    {
+      "concurrency": 1,
+      "original_rps": 65.6,
+      "recomputed_rps": 65.6,
+      "diff": 0.0,
+      "sqlite_integrity": "ok",
+      "error_count": 0
+    },
+    {
+      "concurrency": 2,
+      "original_rps": 64.5,
+      "recomputed_rps": 64.51,
+      "diff": 0.01,
+      "sqlite_integrity": "ok",
+      "error_count": 0
+    },
+    {
+      "concurrency": 4,
+      "original_rps": 57.92,
+      "recomputed_rps": 57.92,
+      "diff": 0.0,
+      "sqlite_integrity": "ok",
+      "error_count": 0
+    },
+    {
+      "concurrency": 8,
+      "original_rps": 50.43,
+      "recomputed_rps": 50.43,
+      "diff": 0.0,
+      "sqlite_integrity": "ok",
+      "error_count": 0
+    },
+    {
+      "concurrency": 16,
+      "original_rps": 61.1,
+      "recomputed_rps": 61.1,
+      "diff": 0.0,
+      "sqlite_integrity": "ok",
+      "error_count": 0
+    }
+  ],
+  "scaling_recomputed": [
+    {
+      "workload_size": 100,
+      "original_rps": 52.27,
+      "recomputed_rps": 52.27,
+      "diff": 0.0,
+      "evidence_count": 400,
+      "expected_evidence_rows": 400,
+      "sqlite_integrity": "ok"
+    },
+    {
+      "workload_size": 500,
+      "original_rps": 49.64,
+      "recomputed_rps": 49.64,
+      "diff": 0.0,
+      "evidence_count": 2000,
+      "expected_evidence_rows": 2000,
+      "sqlite_integrity": "ok"
+    },
+    {
+      "workload_size": 1000,
+      "original_rps": 49.87,
+      "recomputed_rps": 49.87,
+      "diff": 0.0,
+      "evidence_count": 4000,
+      "expected_evidence_rows": 4000,
+      "sqlite_integrity": "ok"
+    },
+    {
+      "workload_size": 2500,
+      "original_rps": 51.13,
+      "recomputed_rps": 51.13,
+      "diff": 0.0,
+      "evidence_count": 10000,
+      "expected_evidence_rows": 10000,
+      "sqlite_integrity": "ok"
+    },
+    {
+      "workload_size": 5000,
+      "original_rps": 56.03,
+      "recomputed_rps": 56.03,
+      "diff": 0.0,
+      "evidence_count": 20000,
+      "expected_evidence_rows": 20000,
+      "sqlite_integrity": "ok"
+    }
+  ],
+  "sqlite_recomputed": {
+    "delete_rps": 59.58,
+    "wal_rps": 330.29,
+    "wal_vs_delete_speedup": 5.54,
+    "delete_integrity": "ok",
+    "wal_integrity": "ok"
+  },
+  "fault_injection_total": 12,
+  "all_failed_closed": true,
+  "approval_replay_race_allowed": 1,
+  "bounded_local_llm_count": 6
+}

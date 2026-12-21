@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "case_id": "windows_junction_escape",
+      "status": "NOT_TESTED",
+      "reason": "Access is denied."
+    },
+    {
+      "case_id": "symlink_escape",
+      "status": "NOT_TESTED",
+      "reason": "[WinError 1314] A required privilege is not held by the client: 'C:\\\\Users\\\\ARNAVS~1\\\\AppData\\\\Local\\\\Temp\\\\tmpia9kyacd\\\\outside_dir\\\\secret.txt' -> 'C:\\\\Users\\\\ARNAVS~1\\\\AppData\\\\Local\\\\Temp\\\\tmpia9kyacd\\\\ws\\\\sym.txt'"
+    }
+  ]
+}

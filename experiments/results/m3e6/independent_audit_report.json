@@ -1,0 +1,41 @@
+{
+  "milestone": "M3E.6",
+  "artifact_integrity": {
+    "total_expected": 296,
+    "intact": 296,
+    "mismatched": [],
+    "missing": [],
+    "all_intact": true
+  },
+  "audit": {
+    "audit_passed": true,
+    "issues": []
+  },
+  "mutation_checks": {
+    "total_mutations": 5,
+    "mutations_detected": 5,
+    "all_detected": true,
+    "details": [
+      {
+        "mutation": "M1_external_api_calls_nonzero",
+        "detected": true
+      },
+      {
+        "mutation": "M2_gpu_offload_nonzero",
+        "detected": true
+      },
+      {
+        "mutation": "M3_fabricated_throughput",
+        "detected": true
+      },
+      {
+        "mutation": "M4_approval_replay_race_breach",
+        "detected": true
+      },
+      {
+        "mutation": "M5_sqlite_integrity_corrupt",
+        "detected": true
+      }
+    ]
+  }
+}

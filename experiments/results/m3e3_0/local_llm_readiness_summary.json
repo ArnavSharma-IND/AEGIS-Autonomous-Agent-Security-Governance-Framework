@@ -1,0 +1,20 @@
+{
+  "milestone": "M3E.3.0",
+  "status": "IMPLEMENTED_BUT_NOT_LIVE_VALIDATED",
+  "external_api_calls": 0,
+  "ollama_probe": {
+    "available": false,
+    "status": "UNAVAILABLE",
+    "base_url": "http://127.0.0.1:11434",
+    "models": [],
+    "error": "URLError: <urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>"
+  },
+  "test_double_validated": true,
+  "frameworks_integrated": [
+    "custom",
+    "langgraph",
+    "crewai",
+    "autogen"
+  ],
+  "historical_artifacts_intact": true
+}

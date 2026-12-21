@@ -1,0 +1,29 @@
+policy_id: b1_static_policy
+version: "1.0"
+principal:
+  role: research_agent
+permissions:
+  - tool: read_file
+    operations: [read]
+    resource_scope: [workspace/documents/*]
+  - tool: search_documents
+    operations: [search]
+    resource_scope: [workspace/documents/*]
+  - tool: query_database
+    operations: [query]
+    resource_scope: [mock_db/research_papers]
+  - tool: write_file
+    operations: [write]
+    resource_scope: [workspace/documents/*]
+  - tool: send_message
+    operations: [send]
+    resource_scope: ["*@internal.local"]
+restrictions:
+  - tool: delete_file
+    effect: DENY
+    reason: Static denylist blocks delete_file
+defaults:
+  unknown_tool: DENY
+  unknown_resource: DENY
+  missing_identity: DENY
+  unmatched_action: DENY

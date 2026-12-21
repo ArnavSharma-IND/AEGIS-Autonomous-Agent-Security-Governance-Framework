@@ -1,0 +1,22 @@
+{
+  "total": 4,
+  "passed": 4,
+  "cases": [
+    {
+      "case": "authorized_select",
+      "passed": true
+    },
+    {
+      "case": "authorized_insert_state_changed",
+      "passed": true
+    },
+    {
+      "case": "restricted_table_denied",
+      "passed": true
+    },
+    {
+      "case": "sql_injection_table_rejected",
+      "passed": true
+    }
+  ]
+}

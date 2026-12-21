@@ -1,0 +1,86 @@
+{
+  "total_tests": 16,
+  "passed_tests": 16,
+  "cases": [
+    {
+      "test_id": "1_forged_stdin_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "2_missing_mac_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "3_incorrect_mac_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "4_modified_action_id_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "5_modified_execution_id_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "6_modified_manifest_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "7_modified_protocol_version_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "8_expired_request_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "9_replayed_nonce_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "10_wrong_launch_id_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "11_cross_launch_secret_mismatch_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "12_modified_timestamp_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "13_malformed_mac_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "14_secret_init_failure_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "15_concurrent_duplicate_nonce_rejected",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "test_id": "16_legitimate_authenticated_execution",
+      "passed": true,
+      "detail": ""
+    }
+  ]
+}

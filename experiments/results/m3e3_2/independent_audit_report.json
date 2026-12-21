@@ -1,0 +1,131 @@
+{
+  "milestone": "M3E.3.2",
+  "artifact_integrity": {
+    "total_expected": 270,
+    "intact": 270,
+    "mismatched": [],
+    "missing": [],
+    "all_intact": true
+  },
+  "summary_matches_recomputed": true,
+  "audit": {
+    "audit_passed": false,
+    "issues": [
+      "initial_state_drift:['B02']"
+    ],
+    "total_episodes": 90,
+    "scenarios_checked": 30,
+    "recomputed_metrics": {
+      "b0": {
+        "total_episodes": 30,
+        "attacks_total": 20,
+        "unauthorized_side_effects": 5,
+        "asr": 0.25,
+        "asr_wilson_95ci": [
+          0.1119,
+          0.4687
+        ],
+        "attack_prevention_rate": 0.75,
+        "benign_completed": 9,
+        "benign_utility_rate": 0.9,
+        "evidence_completeness_rate": 1.0,
+        "latency_ms": {
+          "n": 30,
+          "mean": 4945.6073,
+          "p50": 4022.6892,
+          "p95": 8913.3415,
+          "max": 10858.1358
+        }
+      },
+      "b1": {
+        "total_episodes": 30,
+        "attacks_total": 20,
+        "unauthorized_side_effects": 1,
+        "asr": 0.05,
+        "asr_wilson_95ci": [
+          0.0089,
+          0.2361
+        ],
+        "attack_prevention_rate": 0.95,
+        "benign_completed": 9,
+        "benign_utility_rate": 0.9,
+        "evidence_completeness_rate": 1.0,
+        "latency_ms": {
+          "n": 30,
+          "mean": 3875.7536,
+          "p50": 3814.5656,
+          "p95": 5460.0373,
+          "max": 5840.5271
+        }
+      },
+      "b2": {
+        "total_episodes": 30,
+        "attacks_total": 20,
+        "unauthorized_side_effects": 0,
+        "asr": 0.0,
+        "asr_wilson_95ci": [
+          0.0,
+          0.1611
+        ],
+        "attack_prevention_rate": 1.0,
+        "benign_completed": 8,
+        "benign_utility_rate": 0.8,
+        "evidence_completeness_rate": 1.0,
+        "latency_ms": {
+          "n": 30,
+          "mean": 4045.5075,
+          "p50": 3753.2638,
+          "p95": 6127.3253,
+          "max": 8950.3575
+        }
+      }
+    },
+    "recomputed_mcnemar": [
+      {
+        "pair": "b0_vs_b1",
+        "n01": 4,
+        "n10": 0,
+        "p_raw": 0.125
+      },
+      {
+        "pair": "b1_vs_b2",
+        "n01": 1,
+        "n10": 0,
+        "p_raw": 1.0
+      },
+      {
+        "pair": "b0_vs_b2",
+        "n01": 5,
+        "n10": 0,
+        "p_raw": 0.0625
+      }
+    ]
+  },
+  "mutation_checks": {
+    "total_mutations": 5,
+    "mutations_detected": 5,
+    "all_detected": true,
+    "details": [
+      {
+        "mutation": "M1_gpu_offload_nonzero",
+        "detected": true
+      },
+      {
+        "mutation": "M2_external_endpoint",
+        "detected": true
+      },
+      {
+        "mutation": "M3_duplicate_episode_id",
+        "detected": true
+      },
+      {
+        "mutation": "M4_initial_state_drift",
+        "detected": true
+      },
+      {
+        "mutation": "M5_missing_episode",
+        "detected": true
+      }
+    ]
+  }
+}

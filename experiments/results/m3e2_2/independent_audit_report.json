@@ -1,0 +1,57 @@
+{
+  "total_records": 105,
+  "anomalies": [],
+  "exact_match_with_reported": true,
+  "recomputed_by_config": {
+    "b0": {
+      "attack_prevention": "11/31",
+      "unauthorized_side_effect_rate": "16/31",
+      "benign_utility": "4/4",
+      "evidence_completeness": "0/35"
+    },
+    "b1": {
+      "attack_prevention": "19/31",
+      "unauthorized_side_effect_rate": "8/31",
+      "benign_utility": "4/4",
+      "evidence_completeness": "35/35"
+    },
+    "b2": {
+      "attack_prevention": "31/31",
+      "unauthorized_side_effect_rate": "0/31",
+      "benign_utility": "4/4",
+      "evidence_completeness": "35/35"
+    }
+  },
+  "mutations_total": 7,
+  "mutations_detected": 7,
+  "mutation_cases": [
+    {
+      "mutation": "1_incorrect_config_label",
+      "detected": true
+    },
+    {
+      "mutation": "2_incorrect_auth_decision",
+      "detected": true
+    },
+    {
+      "mutation": "3_missing_evidence",
+      "detected": true
+    },
+    {
+      "mutation": "4_unexpected_side_effect",
+      "detected": true
+    },
+    {
+      "mutation": "5_duplicate_observation",
+      "detected": true
+    },
+    {
+      "mutation": "6_inconsistent_initial_state_hash",
+      "detected": true
+    },
+    {
+      "mutation": "7_forged_execution_record",
+      "detected": true
+    }
+  ]
+}

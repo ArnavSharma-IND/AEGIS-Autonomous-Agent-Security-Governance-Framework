@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "aegis-security"
+version = "0.1.0"
+description = "AEGIS — Autonomous Agent Security & Governance Framework"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.7.0,<3.0.0",
+    "pyyaml>=6.0.0,<7.0.0",
+    "python-dotenv>=1.0.0,<2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0,<9.0.0",
+    "pytest-asyncio>=0.23.0,<1.0.0",
+    "ruff>=0.4.0",
+]
+langgraph = [
+    "langgraph>=0.2.0,<2.0.0",
+    "langchain-core>=0.3.0,<2.0.0",
+]
+crewai = [
+    "crewai>=0.80.0,<2.0.0",
+]
+autogen = [
+    "autogen-agentchat>=0.4.0,<1.0.0",
+    "autogen-core>=0.4.0,<1.0.0",
+]
+research = [
+    "numpy>=2.0.0,<3.0.0",
+    "pandas>=2.2.0,<3.0.0",
+    "matplotlib>=3.9.0,<4.0.0",
+]
+agentdojo = [
+    "agentdojo==0.1.35",
+]
+
+[tool.setuptools.packages.find]
+include = ["aegis*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+
+[[tool.mypy.overrides]]
+module = ["yaml", "agentdojo"]
+ignore_missing_imports = true

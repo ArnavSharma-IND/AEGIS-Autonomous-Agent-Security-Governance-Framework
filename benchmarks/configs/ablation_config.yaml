@@ -1,0 +1,23 @@
+schema_version: "1.0"
+experiment_name: "aegis_milestone_3a_1_ablation_study"
+default_seed: 202
+default_repetitions: 20
+configurations:
+  - id: b3
+    name: "B3 - Full AEGIS (Reference)"
+    policy_path: "benchmarks/configs/policies/b3_full_aegis.yaml"
+  - id: a1
+    name: "A1 - Without Provenance"
+    policy_path: "benchmarks/configs/policies/b3_full_aegis.yaml"
+  - id: a2
+    name: "A2 - Without Delegation"
+    policy_path: "benchmarks/configs/policies/b3_full_aegis.yaml"
+  - id: a3
+    name: "A3 - Without Contextual Risk"
+    policy_path: "benchmarks/configs/policies/b3_full_aegis.yaml"
+  - id: a4
+    name: "A4 - Without Execution Verification"
+    policy_path: "benchmarks/configs/policies/b3_full_aegis.yaml"
+  - id: a5
+    name: "A5 - Static Enforcement Only"
+    policy_path: "benchmarks/configs/policies/b1_static_policy.yaml"

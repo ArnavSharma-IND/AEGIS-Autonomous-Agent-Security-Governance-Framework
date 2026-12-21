@@ -1,0 +1,102 @@
+{
+  "m3e4": {
+    "pooled_units_n": 48,
+    "pooled_mcnemar": [
+      {
+        "pair": "b0_vs_b1",
+        "n01_improved": 28,
+        "n10_regressed": 0,
+        "p_raw": 0.0,
+        "p_holm": 0.0
+      },
+      {
+        "pair": "b1_vs_b2",
+        "n01_improved": 4,
+        "n10_regressed": 0,
+        "p_raw": 0.125,
+        "p_holm": 0.125
+      },
+      {
+        "pair": "b0_vs_b2",
+        "n01_improved": 32,
+        "n10_regressed": 0,
+        "p_raw": 0.0,
+        "p_holm": 0.0
+      }
+    ],
+    "independent_scenario_units_n": 12,
+    "scenario_level_mcnemar": [
+      {
+        "pair": "b0_vs_b1",
+        "n01_improved": 7,
+        "n10_regressed": 0,
+        "p_raw": 0.015625,
+        "p_holm": 0.03125
+      },
+      {
+        "pair": "b1_vs_b2",
+        "n01_improved": 1,
+        "n10_regressed": 0,
+        "p_raw": 1.0,
+        "p_holm": 1.0
+      },
+      {
+        "pair": "b0_vs_b2",
+        "n01_improved": 8,
+        "n10_regressed": 0,
+        "p_raw": 0.007812,
+        "p_holm": 0.023436
+      }
+    ]
+  },
+  "m3e5": {
+    "pooled_units_n": 72,
+    "pooled_mcnemar": [
+      {
+        "pair": "b0_vs_b1",
+        "n01_improved": 44,
+        "n10_regressed": 0,
+        "p_raw": 0.0,
+        "p_holm": 0.0
+      },
+      {
+        "pair": "b1_vs_b2",
+        "n01_improved": 12,
+        "n10_regressed": 0,
+        "p_raw": 0.000488,
+        "p_holm": 0.000488
+      },
+      {
+        "pair": "b0_vs_b2",
+        "n01_improved": 56,
+        "n10_regressed": 0,
+        "p_raw": 0.0,
+        "p_holm": 0.0
+      }
+    ],
+    "independent_scenario_units_n": 18,
+    "scenario_level_mcnemar": [
+      {
+        "pair": "b0_vs_b1",
+        "n01_improved": 11,
+        "n10_regressed": 0,
+        "p_raw": 0.000977,
+        "p_holm": 0.001954
+      },
+      {
+        "pair": "b1_vs_b2",
+        "n01_improved": 3,
+        "n10_regressed": 0,
+        "p_raw": 0.25,
+        "p_holm": 0.25
+      },
+      {
+        "pair": "b0_vs_b2",
+        "n01_improved": 14,
+        "n10_regressed": 0,
+        "p_raw": 0.000122,
+        "p_holm": 0.000366
+      }
+    ]
+  }
+}

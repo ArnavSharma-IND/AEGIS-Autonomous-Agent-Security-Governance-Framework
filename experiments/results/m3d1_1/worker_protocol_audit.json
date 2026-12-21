@@ -1,0 +1,22 @@
+{
+  "cases": [
+    {
+      "case_id": "1_direct_forged_stdin_request",
+      "status": "FINDING_NO_HMAC",
+      "forged_accepted_by_worker": true,
+      "detail": "WorkerExecutionRequest uses Pydantic schema validation only, not cryptographic HMAC/signature authentication."
+    },
+    {
+      "case_id": "2_unsupported_protocol_version_rejected",
+      "status": "PASSED"
+    },
+    {
+      "case_id": "3_deny_decision_rejected",
+      "status": "PASSED"
+    },
+    {
+      "case_id": "4_oversized_request_rejected",
+      "status": "PASSED"
+    }
+  ]
+}

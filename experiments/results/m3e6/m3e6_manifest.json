@@ -1,0 +1,20 @@
+{
+  "files": {
+    "experiments/results/m3e6/artifact_integrity_report.json": {
+      "sha256": "0e84f2bd877d513b29ccc2b3fbcba4b9633e283e98fff54da058225289fac654",
+      "size": 109
+    },
+    "experiments/results/m3e6/baseline_hashes.json": {
+      "sha256": "0bf5d4907f700f392d0d35cf13bd89a580f444372520c5bf816d79ef089d1669",
+      "size": 55132
+    },
+    "experiments/results/m3e6/independent_audit_report.json": {
+      "sha256": "b8e86cc06e2a730c2a6e9b9b7a7476b2ac7ac1ad668cba922144da3fe7ec88f4",
+      "size": 861
+    },
+    "experiments/results/m3e6/summary.json": {
+      "sha256": "797329aedbdc79749d42c46d3b8804cc0382089f923b9aeb034c718cac3daebd",
+      "size": 15061
+    }
+  }
+}

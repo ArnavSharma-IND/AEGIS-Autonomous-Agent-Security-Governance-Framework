@@ -1,0 +1,25 @@
+{
+  "preflight_episodes": 12,
+  "elapsed_seconds": 44.83,
+  "seconds_per_episode": 3.74,
+  "projected_288_episodes_minutes": 17.93,
+  "disk_free_gb": 603.83,
+  "ram_before": {
+    "total_ram_gb": 15.71,
+    "avail_ram_gb": 4.19,
+    "memory_load_pct": 73
+  },
+  "ram_loaded": {
+    "total_ram_gb": 15.71,
+    "avail_ram_gb": 2.58,
+    "memory_load_pct": 83
+  },
+  "ram_after": {
+    "total_ram_gb": 15.71,
+    "avail_ram_gb": 4.14,
+    "memory_load_pct": 73
+  },
+  "vram_before_mib": 1526,
+  "vram_loaded_mib": 1494,
+  "vram_after_mib": 1681
+}

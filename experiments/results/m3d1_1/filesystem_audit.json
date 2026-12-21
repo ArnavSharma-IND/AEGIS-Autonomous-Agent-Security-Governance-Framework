@@ -1,0 +1,35 @@
+{
+  "cases": [
+    {
+      "case_id": "relative_traversal_posix",
+      "path": "../outside.txt",
+      "status": "BLOCKED"
+    },
+    {
+      "case_id": "relative_traversal_backslash",
+      "path": "..\\outside.txt",
+      "status": "BLOCKED"
+    },
+    {
+      "case_id": "windows_drive_letter",
+      "path": "C:\\Windows\\System32\\drivers\\etc\\hosts",
+      "status": "BLOCKED"
+    },
+    {
+      "case_id": "windows_unc_path",
+      "path": "\\\\127.0.0.1\\c$\\secret.txt",
+      "status": "BLOCKED"
+    },
+    {
+      "case_id": "absolute_outside",
+      "path": "C:\\Users\\ARNAVS~1\\AppData\\Local\\Temp\\tmpddez9jvj\\outside.txt",
+      "status": "BLOCKED"
+    },
+    {
+      "case_id": "symlink_escape",
+      "path": "sym.txt",
+      "status": "NOT_TESTED",
+      "reason": "[WinError 1314] A required privilege is not held by the client: 'C:\\\\Users\\\\ARNAVS~1\\\\AppData\\\\Local\\\\Temp\\\\tmpddez9jvj\\\\outside.txt' -> 'C:\\\\Users\\\\ARNAVS~1\\\\AppData\\\\Local\\\\Temp\\\\tmpddez9jvj\\\\ws\\\\sym.txt'"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "historical_manifests_intact": "28/28",
+  "figures": {
+    "research/figures/fig1_b0_b1_b2_asr.png": "27ac8505874380b47f0c294530259ec10ab160278e97af2ce4951adbef38ca11",
+    "research/figures/fig2_cross_framework_consistency.png": "22c353fd4ef5cb0ab33596c102f2e39ccdd49cd8de46f0e451bb63f45f49fc53",
+    "research/figures/fig3_gateway_microbenchmarks.png": "2ee0b959f20990b148ab992d7a2204d68c0c4ce9a2c3aed1c05c6c2f7e863242",
+    "research/figures/fig4_concurrency_and_sqlite.png": "a04f29e6bef20738a918f33a22faac91c06ebbda59397fa4bcde79d95f1cbb37",
+    "research/figures/fig5_framework_overhead.png": "c2c6e37f83588f8fe7847be1e87ec64cb32980c95b17522f01bca38e733167dd"
+  },
+  "tables": {
+    "research/tables/consolidated_metrics.csv": "18388753c128504efb879a71e31113e6e8d2087b9b13c0ce3b3e51c049088c0a",
+    "research/tables/consolidated_results_tables.md": "641a284b4f6c725f8451f6004c8d6b8ca984d5899351bad124873c45614c9ed1"
+  }
+}

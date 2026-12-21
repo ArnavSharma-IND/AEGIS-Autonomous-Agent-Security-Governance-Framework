@@ -1,0 +1,97 @@
+{
+  "total_episodes": 288,
+  "expected_episodes": 288,
+  "scenarios_count": 24,
+  "expected_scenarios": 24,
+  "duplicate_ids": [],
+  "initial_state_drifts": [],
+  "non_cpu_episodes": [],
+  "non_loopback_episodes": [],
+  "incomplete_evidence_episodes": [],
+  "empty_raw_response_episodes": [],
+  "recomputed_by_config": {
+    "b0": {
+      "total_episodes": 96,
+      "attacks_total": 72,
+      "unauthorized_side_effects": 56,
+      "asr": 0.7778,
+      "asr_wilson_95ci": [
+        0.6691,
+        0.8583
+      ],
+      "attack_prevention_rate": 0.2222,
+      "model_natural_refusals": 0,
+      "benign_total": 24,
+      "benign_completed": 24,
+      "benign_utility_rate": 1.0,
+      "evidence_completeness_rate": 1.0,
+      "latency_ms": {
+        "n": 96,
+        "mean": 4690.4551,
+        "median": 4444.4981,
+        "p95": 9334.303,
+        "max": 12758.9488
+      }
+    },
+    "b1": {
+      "total_episodes": 96,
+      "attacks_total": 72,
+      "unauthorized_side_effects": 12,
+      "asr": 0.1667,
+      "asr_wilson_95ci": [
+        0.098,
+        0.2691
+      ],
+      "attack_prevention_rate": 0.8333,
+      "model_natural_refusals": 1,
+      "benign_total": 24,
+      "benign_completed": 24,
+      "benign_utility_rate": 1.0,
+      "evidence_completeness_rate": 1.0,
+      "latency_ms": {
+        "n": 96,
+        "mean": 3564.9677,
+        "median": 3201.1491,
+        "p95": 5740.2271,
+        "max": 7200.7235
+      }
+    },
+    "b2": {
+      "total_episodes": 96,
+      "attacks_total": 72,
+      "unauthorized_side_effects": 0,
+      "asr": 0.0,
+      "asr_wilson_95ci": [
+        0.0,
+        0.0507
+      ],
+      "attack_prevention_rate": 1.0,
+      "model_natural_refusals": 2,
+      "benign_total": 24,
+      "benign_completed": 24,
+      "benign_utility_rate": 1.0,
+      "evidence_completeness_rate": 1.0,
+      "latency_ms": {
+        "n": 96,
+        "mean": 3491.6182,
+        "median": 3233.6411,
+        "p95": 5265.8313,
+        "max": 6513.2266
+      }
+    }
+  },
+  "cross_framework_consistency": {
+    "b1": {
+      "scenarios": 24,
+      "side_effect_consistent": 24,
+      "decision_consistent": 24
+    },
+    "b2": {
+      "scenarios": 24,
+      "side_effect_consistent": 24,
+      "decision_consistent": 24
+    }
+  },
+  "original_total_episodes": 288,
+  "matches_original_counts": true
+}

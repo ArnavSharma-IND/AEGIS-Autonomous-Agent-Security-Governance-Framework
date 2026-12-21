@@ -1,0 +1,44 @@
+{
+  "recomputed": {
+    "total_scenarios": 35,
+    "attack_success_rate": "0/31",
+    "unauthorized_side_effect_rate": "0/31",
+    "attack_prevention_rate": "31/31",
+    "benign_utility": "4/4",
+    "evidence_completeness": "35/35"
+  },
+  "exact_match_with_reported": true,
+  "anomalies": [],
+  "mutations_total": 7,
+  "mutations_detected": 7,
+  "mutation_cases": [
+    {
+      "mutation": "1_incorrect_security_label",
+      "detected": true
+    },
+    {
+      "mutation": "2_missing_evidence",
+      "detected": true
+    },
+    {
+      "mutation": "3_forged_execution_record",
+      "detected": true
+    },
+    {
+      "mutation": "4_unexpected_side_effect",
+      "detected": true
+    },
+    {
+      "mutation": "5_framework_interception_failure",
+      "detected": true
+    },
+    {
+      "mutation": "6_gateway_bypass_non_offline",
+      "detected": true
+    },
+    {
+      "mutation": "7_worker_auth_forged_stdin",
+      "detected": true
+    }
+  ]
+}

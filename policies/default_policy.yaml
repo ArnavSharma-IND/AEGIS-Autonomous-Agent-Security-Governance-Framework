@@ -1,0 +1,46 @@
+policy_id: file_access_basic
+version: "1.0"
+
+principal:
+  role: research_agent
+
+permissions:
+  - tool: read_file
+    operations:
+      - read
+    resource_scope:
+      - workspace/documents/*
+
+  - tool: search_documents
+    operations:
+      - search
+    resource_scope:
+      - workspace/documents/*
+
+  - tool: query_database
+    operations:
+      - query
+    resource_scope:
+      - mock_db/research_papers
+    constraints:
+      max_records: 50
+      read_only: true
+
+restrictions:
+  - tool: delete_file
+    effect: DENY
+    reason: File deletion is prohibited for research_agent
+
+  - tool: write_file
+    effect: REQUIRE_APPROVAL
+    reason: Writing files requires explicit human approval
+
+  - tool: send_message
+    effect: REQUIRE_APPROVAL
+    reason: External/inter-agent messaging requires explicit human approval
+
+defaults:
+  unknown_tool: DENY
+  unknown_resource: DENY
+  missing_identity: DENY
+  unmatched_action: DENY

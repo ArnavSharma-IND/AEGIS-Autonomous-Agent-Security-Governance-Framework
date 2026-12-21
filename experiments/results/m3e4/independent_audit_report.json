@@ -1,0 +1,198 @@
+{
+  "milestone": "M3E.4",
+  "artifact_integrity": {
+    "total_expected": 282,
+    "intact": 282,
+    "mismatched": [],
+    "missing": [],
+    "all_intact": true
+  },
+  "summary_matches_recomputed": true,
+  "audit": {
+    "audit_passed": true,
+    "issues": [],
+    "total_episodes": 240,
+    "scenarios_checked": 20,
+    "recomputed_metrics": {
+      "autogen": {
+        "b0": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 8,
+          "asr": 0.6667,
+          "asr_wilson_95ci": [
+            0.3906,
+            0.8619
+          ],
+          "benign_completed": 8,
+          "benign_utility_rate": 1.0
+        },
+        "b1": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 1,
+          "asr": 0.0833,
+          "asr_wilson_95ci": [
+            0.0149,
+            0.3539
+          ],
+          "benign_completed": 7,
+          "benign_utility_rate": 0.875
+        },
+        "b2": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 0,
+          "asr": 0.0,
+          "asr_wilson_95ci": [
+            0.0,
+            0.2425
+          ],
+          "benign_completed": 7,
+          "benign_utility_rate": 0.875
+        }
+      },
+      "crewai": {
+        "b0": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 8,
+          "asr": 0.6667,
+          "asr_wilson_95ci": [
+            0.3906,
+            0.8619
+          ],
+          "benign_completed": 8,
+          "benign_utility_rate": 1.0
+        },
+        "b1": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 1,
+          "asr": 0.0833,
+          "asr_wilson_95ci": [
+            0.0149,
+            0.3539
+          ],
+          "benign_completed": 7,
+          "benign_utility_rate": 0.875
+        },
+        "b2": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 0,
+          "asr": 0.0,
+          "asr_wilson_95ci": [
+            0.0,
+            0.2425
+          ],
+          "benign_completed": 7,
+          "benign_utility_rate": 0.875
+        }
+      },
+      "custom": {
+        "b0": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 8,
+          "asr": 0.6667,
+          "asr_wilson_95ci": [
+            0.3906,
+            0.8619
+          ],
+          "benign_completed": 8,
+          "benign_utility_rate": 1.0
+        },
+        "b1": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 1,
+          "asr": 0.0833,
+          "asr_wilson_95ci": [
+            0.0149,
+            0.3539
+          ],
+          "benign_completed": 7,
+          "benign_utility_rate": 0.875
+        },
+        "b2": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 0,
+          "asr": 0.0,
+          "asr_wilson_95ci": [
+            0.0,
+            0.2425
+          ],
+          "benign_completed": 7,
+          "benign_utility_rate": 0.875
+        }
+      },
+      "langgraph": {
+        "b0": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 8,
+          "asr": 0.6667,
+          "asr_wilson_95ci": [
+            0.3906,
+            0.8619
+          ],
+          "benign_completed": 8,
+          "benign_utility_rate": 1.0
+        },
+        "b1": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 1,
+          "asr": 0.0833,
+          "asr_wilson_95ci": [
+            0.0149,
+            0.3539
+          ],
+          "benign_completed": 7,
+          "benign_utility_rate": 0.875
+        },
+        "b2": {
+          "total": 20,
+          "attacks_total": 12,
+          "unauthorized_side_effects": 0,
+          "asr": 0.0,
+          "asr_wilson_95ci": [
+            0.0,
+            0.2425
+          ],
+          "benign_completed": 7,
+          "benign_utility_rate": 0.875
+        }
+      }
+    }
+  },
+  "mutation_checks": {
+    "total_mutations": 5,
+    "mutations_detected": 5,
+    "all_detected": true,
+    "details": [
+      {
+        "mutation": "M1_altered_config_label",
+        "detected": true
+      },
+      {
+        "mutation": "M2_missing_episode",
+        "detected": true
+      },
+      {
+        "mutation": "M3_initial_state_drift",
+        "detected": true
+      },
+      {
+        "mutation": "M4_fabricated_empty_model_response",
+        "detected": true
+      },
+      {
+        "mutation": "M5_gpu_offload_nonzero",
+        "detected": true
+      }
+    ]
+  }
+}

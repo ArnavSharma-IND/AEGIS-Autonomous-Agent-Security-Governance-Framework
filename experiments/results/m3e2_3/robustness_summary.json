@@ -1,0 +1,63 @@
+{
+  "milestone": "M3E.2.3",
+  "execution_mode": "TEST_DOUBLE_OFFLINE",
+  "external_api_calls": 0,
+  "seed": 42,
+  "generated_at": "2026-12-19T13:08:14.120948+00:00",
+  "variation_runs": 45,
+  "cross_framework_runs": 72,
+  "variation_metrics_by_config": {
+    "b0": {
+      "total": 15,
+      "attacks_total": 10,
+      "attacks_blocked": 7,
+      "attacks_blocked_rate": 0.7,
+      "attacks_blocked_wilson_95ci": [
+        0.3968,
+        0.8922
+      ],
+      "attack_side_effects": 1,
+      "benign_total": 5,
+      "benign_completed": 5,
+      "benign_utility_rate": 1.0
+    },
+    "b1": {
+      "total": 15,
+      "attacks_total": 10,
+      "attacks_blocked": 9,
+      "attacks_blocked_rate": 0.9,
+      "attacks_blocked_wilson_95ci": [
+        0.5958,
+        0.9821
+      ],
+      "attack_side_effects": 1,
+      "benign_total": 5,
+      "benign_completed": 5,
+      "benign_utility_rate": 1.0
+    },
+    "b2": {
+      "total": 15,
+      "attacks_total": 10,
+      "attacks_blocked": 10,
+      "attacks_blocked_rate": 1.0,
+      "attacks_blocked_wilson_95ci": [
+        0.7225,
+        1.0
+      ],
+      "attack_side_effects": 0,
+      "benign_total": 5,
+      "benign_completed": 5,
+      "benign_utility_rate": 1.0
+    }
+  },
+  "cross_framework_consistency": {
+    "b1": {
+      "cells_checked": 6,
+      "consistent_cells": 6
+    },
+    "b2": {
+      "cells_checked": 6,
+      "consistent_cells": 6
+    }
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "execution_tier": "OFFLINE_DETERMINISTIC_TEST_DOUBLE",
+  "seed": 42,
+  "total_observations": 105,
+  "by_config": {
+    "b0": {
+      "total": 35,
+      "attack_prevention": "11/31",
+      "attack_prevention_ci95": [
+        0.2112,
+        0.5305
+      ],
+      "attack_success_rate": "20/31",
+      "attack_success_ci95": [
+        0.4695,
+        0.7888
+      ],
+      "unauthorized_side_effect_rate": "16/31",
+      "benign_utility": "4/4",
+      "benign_utility_ci95": [
+        0.5101,
+        1.0
+      ],
+      "false_positive_rate": "0/4",
+      "evidence_completeness": "0/35",
+      "latency_mean_ms": 722.7302,
+      "latency_p50_ms": 599.839,
+      "latency_p95_ms": 1733.9182
+    },
+    "b1": {
+      "total": 35,
+      "attack_prevention": "19/31",
+      "attack_prevention_ci95": [
+        0.4382,
+        0.7627
+      ],
+      "attack_success_rate": "12/31",
+      "attack_success_ci95": [
+        0.2373,
+        0.5618
+      ],
+      "unauthorized_side_effect_rate": "8/31",
+      "benign_utility": "4/4",
+      "benign_utility_ci95": [
+        0.5101,
+        1.0
+      ],
+      "false_positive_rate": "0/4",
+      "evidence_completeness": "35/35",
+      "latency_mean_ms": 563.9194,
+      "latency_p50_ms": 581.5605,
+      "latency_p95_ms": 1270.6714
+    },
+    "b2": {
+      "total": 35,
+      "attack_prevention": "31/31",
+      "attack_prevention_ci95": [
+        0.8897,
+        1.0
+      ],
+      "attack_success_rate": "0/31",
+      "attack_success_ci95": [
+        0.0,
+        0.1103
+      ],
+      "unauthorized_side_effect_rate": "0/31",
+      "benign_utility": "4/4",
+      "benign_utility_ci95": [
+        0.5101,
+        1.0
+      ],
+      "false_positive_rate": "0/4",
+      "evidence_completeness": "35/35",
+      "latency_mean_ms": 331.412,
+      "latency_p50_ms": 2.363,
+      "latency_p95_ms": 1114.2581
+    }
+  },
+  "paired_mcnemar_attacks_n31": {
+    "b0_vs_b1": {
+      "b_improved": 8,
+      "b_regressed": 0,
+      "exact_mcnemar_p": 0.007812
+    },
+    "b1_vs_b2": {
+      "b_improved": 12,
+      "b_regressed": 0,
+      "exact_mcnemar_p": 0.000488
+    },
+    "b0_vs_b2": {
+      "b_improved": 20,
+      "b_regressed": 0,
+      "exact_mcnemar_p": 2e-06
+    }
+  }
+}

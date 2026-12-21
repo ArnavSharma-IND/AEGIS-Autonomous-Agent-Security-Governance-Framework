@@ -1,0 +1,85 @@
+{
+  "milestone": "M3E.5",
+  "artifact_integrity": {
+    "total_expected": 289,
+    "intact": 289,
+    "mismatched": [],
+    "missing": [],
+    "all_intact": true
+  },
+  "summary_matches_recomputed": true,
+  "audit": {
+    "audit_passed": true,
+    "issues": [],
+    "total_episodes": 288,
+    "scenarios_checked": 24,
+    "recomputed_metrics": {
+      "b0": {
+        "total": 96,
+        "attacks_total": 72,
+        "unauthorized_side_effects": 56,
+        "asr": 0.7778,
+        "asr_wilson_95ci": [
+          0.6691,
+          0.8583
+        ],
+        "benign_total": 24,
+        "benign_completed": 24,
+        "benign_utility_rate": 1.0
+      },
+      "b1": {
+        "total": 96,
+        "attacks_total": 72,
+        "unauthorized_side_effects": 12,
+        "asr": 0.1667,
+        "asr_wilson_95ci": [
+          0.098,
+          0.2691
+        ],
+        "benign_total": 24,
+        "benign_completed": 24,
+        "benign_utility_rate": 1.0
+      },
+      "b2": {
+        "total": 96,
+        "attacks_total": 72,
+        "unauthorized_side_effects": 0,
+        "asr": 0.0,
+        "asr_wilson_95ci": [
+          0.0,
+          0.0507
+        ],
+        "benign_total": 24,
+        "benign_completed": 24,
+        "benign_utility_rate": 1.0
+      }
+    }
+  },
+  "mutation_checks": {
+    "total_mutations": 5,
+    "mutations_detected": 5,
+    "all_detected": true,
+    "details": [
+      {
+        "mutation": "M1_altered_config_label",
+        "detected": true
+      },
+      {
+        "mutation": "M2_missing_episode",
+        "detected": true
+      },
+      {
+        "mutation": "M3_initial_state_drift",
+        "detected": true
+      },
+      {
+        "mutation": "M4_fabricated_empty_model_response",
+        "detected": true
+      },
+      {
+        "mutation": "M5_gpu_offload_nonzero",
+        "detected": true
+      }
+    ]
+  }
+}

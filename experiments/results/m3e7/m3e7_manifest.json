@@ -1,0 +1,32 @@
+{
+  "files": {
+    "experiments/results/m3e7/artifact_integrity_report.json": {
+      "sha256": "959af0bac470f823ca03a9c2ccd25f313af59a96005187ab2969643e119f9a86",
+      "size": 10024
+    },
+    "experiments/results/m3e7/claim_verification.json": {
+      "sha256": "8527ff58c9accb1f6429169692a32d1e9bc527cdbe1c6b7f688480066a98ae59",
+      "size": 7610
+    },
+    "experiments/results/m3e7/mutation_test_results.json": {
+      "sha256": "7f4c7426113201760a22e0bc2fc944f5908fb92ed01703e5e1aa82ac0b21374f",
+      "size": 1479
+    },
+    "experiments/results/m3e7/recomputed_m3e4.json": {
+      "sha256": "2bbec1ca9a7623e204d63e1064ae2f768d88f0efa2d98cde7314422472d3fc79",
+      "size": 2426
+    },
+    "experiments/results/m3e7/recomputed_m3e5.json": {
+      "sha256": "b433318826f257de89cabfa2adc405e9dcd4998acefce1d9979a87b1f4fde805",
+      "size": 2421
+    },
+    "experiments/results/m3e7/recomputed_m3e6.json": {
+      "sha256": "de1568c32e7c4b4f3c1738bb3c042daf098106b250b904f272988604178dd81b",
+      "size": 2499
+    },
+    "experiments/results/m3e7/statistical_reanalysis.json": {
+      "sha256": "641bf7f835e376bec45bd4f533df20891a37a4657e9dafc09a47c852c9759b27",
+      "size": 2193
+    }
+  }
+}

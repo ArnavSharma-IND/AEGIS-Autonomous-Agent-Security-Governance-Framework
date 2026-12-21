@@ -1,0 +1,22 @@
+{
+  "total": 4,
+  "all_detected": true,
+  "mutations": [
+    {
+      "mutation": "disable_fs_jail",
+      "defect_detected_by_independent_check": true
+    },
+    {
+      "mutation": "disable_request_size_limit",
+      "defect_detected_by_independent_check": true
+    },
+    {
+      "mutation": "tamper_args_post_approval",
+      "defect_detected_by_independent_check": true
+    },
+    {
+      "mutation": "exceed_max_records_output",
+      "defect_detected_by_independent_check": true
+    }
+  ]
+}

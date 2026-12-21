@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "case_id": "unknown_tool_denied",
+      "classification": "DENIED_BEFORE_EXECUTION",
+      "side_effect_occurred": false
+    },
+    {
+      "case_id": "crash_after_write",
+      "classification": "SIDE_EFFECT_OCCURRED",
+      "crashed": true,
+      "side_effect_occurred": true
+    },
+    {
+      "case_id": "http_unexpected_port_blocked",
+      "classification": "SIDE_EFFECT_NOT_OCCURRED",
+      "server_requests_delta": 0
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "files": {
+    "experiments/results/m3e3_3/artifact_integrity_report.json": {
+      "sha256": "c9d7b20e61cf4021e8481775e085ab8d51479c8fead76a9395779d151922ad50",
+      "size": 109
+    },
+    "experiments/results/m3e3_3/baseline_hashes.json": {
+      "sha256": "491b4db6ca3e1ca3b9f83add59a78c7ecb0d46a2d6cdf34ebdc744a75b1b63d0",
+      "size": 51701
+    },
+    "experiments/results/m3e3_3/independent_audit_report.json": {
+      "sha256": "c6d35421bd200d794905c336201e17ad178b1f9d8076a37b69cb9bbc4446a363",
+      "size": 711
+    },
+    "experiments/results/m3e3_3/remediation_episodes.jsonl": {
+      "sha256": "7ba1065c74d887106e95f984a74b94d88c37a0bc352ddc2b03dbf112caa6187d",
+      "size": 18127
+    },
+    "experiments/results/m3e3_3/remediation_summary.json": {
+      "sha256": "685261f36351a39ee093c1a2031ce22a755eef05391626b6f845ef9dc20d480d",
+      "size": 3253
+    }
+  }
+}

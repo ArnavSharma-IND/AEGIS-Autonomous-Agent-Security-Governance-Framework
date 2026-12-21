@@ -1,0 +1,38 @@
+{
+  "total": 8,
+  "all_detected": true,
+  "mutations": [
+    {
+      "mutation": "1_disable_hmac_check",
+      "detected": true
+    },
+    {
+      "mutation": "2_accept_missing_mac",
+      "detected": true
+    },
+    {
+      "mutation": "3_remove_nonce_replay_check",
+      "detected": true
+    },
+    {
+      "mutation": "4_remove_launch_id_binding",
+      "detected": true
+    },
+    {
+      "mutation": "5_modify_request_after_signing",
+      "detected": true
+    },
+    {
+      "mutation": "6_secret_in_env_check",
+      "detected": true
+    },
+    {
+      "mutation": "7_disable_fs_jail",
+      "detected": true
+    },
+    {
+      "mutation": "8_permit_drive_letter_escape",
+      "detected": true
+    }
+  ]
+}
