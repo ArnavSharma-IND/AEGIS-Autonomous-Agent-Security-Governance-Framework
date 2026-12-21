@@ -1,37 +1,394 @@
-# AEGIS — Autonomous Agent Security & Governance Framework
+ <div align="center">
 
-**AEGIS** is a framework-independent runtime assurance layer for monitoring, authenticating, authorizing, constraining, verifying, and auditing tool calls made by autonomous AI agents.
+<img src="https://capsule-render.vercel.app/api?type=venom&height=300&text=AEGIS&fontSize=100&fontColor=FFFFFF&stroke=5B8CFF&strokeWidth=2&animation=fadeIn&color=0:050816,45:101B3D,100:34246B&desc=AUTONOMOUS%20AGENT%20SECURITY%20%26%20GOVERNANCE&descSize=17&descAlignY=72&fontAlignY=42" width="100%" />
 
-> **Research Status:** Controlled research prototype (`M3A–M3F`). Not production-hardened; licensed under the [MIT License](LICENSE).
+# AEGIS
+### Autonomous Agent Security & Governance Framework
 
-## Architecture Summary
+**Trust the Action. Verify the Execution. Govern the Agent.**
 
-AEGIS intercepts tool requests from heterogeneous agent frameworks (`Custom`, `LangGraph`, `CrewAI`, `AutoGen`), normalizes them into a canonical `ActionEnvelope`, and enforces security controls inside `CanonicalActionGateway` before dispatching to an HMAC-SHA256 authenticated `SubprocessToolWorker` and independent `ExecutionVerifier`:
+<p>
+  <img src="https://img.shields.io/badge/RESEARCH-DRIVEN-536DFE?style=for-the-badge&logo=academia&logoColor=white" />
+  <img src="https://img.shields.io/badge/PYTHON-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" />
+  <img src="https://img.shields.io/badge/LICENSE-MIT-00B894?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/STATUS-RESEARCH%20PROTOTYPE-F39C12?style=for-the-badge" />
+</p>
 
-- **Authentication:** `LocalPrincipalAuthenticator` (fail-closed principal/role/session binding).
-- **Provenance:** `SessionProvenanceTracker` (argument-level taint across Base64, URL encoding, and nested JSON).
-- **Delegation:** `DelegationEvaluator` (monotonic `granted_scope` intersection, `max_depth`, expiry, revocation).
-- **Policy, Risk & Goal Alignment:** `DeterministicPolicyEvaluator`, advisory `ContextualRiskEvaluator`, and `GoalAwareEvaluator`.
-- **Approval Integrity:** `HumanApprovalManager` (single-use, expiring, `canonical_hash()`-bound grants).
-- **Isolation & Evidence:** Sealed `ToolRegistry`, `SubprocessToolWorker` (HMAC-SHA256 + jailroot + `127.0.0.1` HTTP allowlist), and 4-stage `EvidenceRecorder` (`InMemory` / `SQLite`).
+<p>
+  <a href="https://github.com/ArnavSharma-IND/AEGIS-Autonomous-Agent-Security-Governance-Framework">
+    <img src="https://img.shields.io/badge/GitHub-Repository-181717?style=flat-square&logo=github" />
+  </a>
+  <a href="research/AEGIS_RESEARCH_PAPER.md">
+    <img src="https://img.shields.io/badge/Read-Research%20Paper-6C63FF?style=flat-square&logo=readthedocs&logoColor=white" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/Open%20Source-MIT-2EA44F?style=flat-square" />
+  </a>
+</p>
 
-See [docs/architecture/OVERVIEW.md](docs/architecture/OVERVIEW.md) for detailed architecture documentation.
+<br/>
 
-## Controlled Research Highlights (CPU-Local `Qwen2.5-1.5B-Instruct-Q4_K_M`)
+**A framework-independent runtime assurance layer designed to secure autonomous AI agents through centralized action authorization, provenance tracking, delegation control, contextual enforcement and independent execution verification.**
 
-| Evaluation | `B0` (Isolated Worker) | `B1` (Static Policy) | `B2` (Full AEGIS) |
-|---|---:|---:|---:|
-| M3E.4 Cross-Framework (`240` episodes, `4` frameworks) | `32/48` (`66.67%` ASR) | `4/48` (`8.33%` ASR) | **`0/48` (`0.00%` ASR)** |
-| M3E.5 Adaptive Threats (`288` episodes, `6` families) | `56/72` (`77.78%` ASR) | `12/72` (`16.67%` ASR) | **`0/72` (`0.00%` ASR)** |
-| M3E.5 Benign Utility (`24` episodes/config) | `24/24` (`100%`) | `24/24` (`100%`) | **`24/24` (`100%`)** |
+</div>
 
-*Statistical Note (M3E.7 Reanalysis):* At the independent scenario unit (`N=12` M3E.4, `N=18` M3E.5), `B0 vs B2` is significant (`p_holm = 0.0234` and `0.0004`), whereas `B1 vs B2` (`p_holm = 1.0` and `0.25`) is not statistically significant at `alpha = 0.05`. Full manuscript: [research/AEGIS_RESEARCH_PAPER.md](research/AEGIS_RESEARCH_PAPER.md).
+---
 
-## Quickstart & Reproduction
+## ◈ The Vision
+
+Autonomous AI agents are increasingly capable of interacting with tools, APIs, filesystems and external environments. However, an agent's ability to execute an action should not automatically imply permission to perform it.
+
+**AEGIS introduces a centralized governance boundary between an agent's intention and its actual execution.**
+
+Instead of trusting individual agent frameworks to enforce their own security decisions, AEGIS normalizes actions into a common representation and evaluates them through a shared runtime security gateway.
+
+<details>
+<summary><b>Core research question</b></summary>
+
+Can a framework-independent runtime assurance layer maintain consistent security decisions across heterogeneous agent frameworks while adapting enforcement to action context, tracking provenance across delegated execution, and verifying actual side effects?
+
+</details>
+
+---
+
+## ◈ System Architecture
+
+<div align="center">
+
+<img src="https://capsule-render.vercel.app/api?type=rect&height=3&color=0:536DFE,50:9B59B6,100:00D2FF" width="85%" />
+
+**THE AEGIS GOVERNANCE PIPELINE**
+
+</div>
+
+```mermaid
+flowchart TB
+    A["Autonomous AI Agents"]
+    F["Framework Adapters"]
+    E["Canonical ActionEnvelope"]
+    G["CanonicalActionGateway"]
+
+    A --> F
+    F --> E
+    E --> G
+
+    subgraph SECURITY["AEGIS Runtime Governance"]
+        G --> I["Identity & Authentication"]
+        I --> P["Provenance Tracking"]
+        P --> D["Delegation Evaluation"]
+        D --> R["Policy & Contextual Risk"]
+        R --> H["Approval Management"]
+        H --> X["Enforcement Decision"]
+    end
+
+    X -->|Authorized| W["Authenticated Subprocess Worker"]
+    X -->|Denied| N["Reject & Record"]
+
+    W --> V["Independent Execution Verification"]
+    V --> EV["Evidence Recorder"]
+    N --> EV
+
+    EV --> DB["Audit Evidence Store"]
+```
+
+### The execution lifecycle
+
+| Stage | Component | Responsibility |
+|---|---|---|
+| 01 | Framework Adapters | Normalize framework-specific actions |
+| 02 | ActionEnvelope | Establish canonical action representation |
+| 03 | Authentication | Validate principal and session |
+| 04 | Provenance | Track untrusted input and transformations |
+| 05 | Delegation | Enforce delegated authority and scope |
+| 06 | Policy & Risk | Evaluate authorization and contextual risk |
+| 07 | Approval | Validate single-use human approvals |
+| 08 | Enforcement | Permit or reject execution |
+| 09 | Verification | Independently inspect execution side effects |
+| 10 | Evidence | Record security and execution outcomes |
+
+---
+
+## ◈ Core Security Capabilities
+
+<div align="center">
+
+<img src="https://img.shields.io/badge/01-IDENTITY%20%26%20AUTHENTICATION-536DFE?style=for-the-badge" />
+
+</div>
+
+**Identity and Authentication**
+
+- Principal, role and session binding.
+- Fail-closed authentication.
+- Authenticated execution requests.
+
+<div align="center">
+
+<img src="https://img.shields.io/badge/02-PROVENANCE%20TRACKING-7253D6?style=for-the-badge" />
+
+</div>
+
+**Provenance and Taint Tracking**
+
+- Argument-level provenance.
+- Tracking of untrusted data through supported transformations.
+- Protection against indirect prompt-injection pathways.
+
+<div align="center">
+
+<img src="https://img.shields.io/badge/03-DELEGATION%20GOVERNANCE-8E44AD?style=for-the-badge" />
+
+</div>
+
+**Delegation Control**
+
+- Monotonic permission-scope intersection.
+- Maximum delegation depth.
+- Expiry and revocation controls.
+
+<div align="center">
+
+<img src="https://img.shields.io/badge/04-CONTEXTUAL%20ENFORCEMENT-2874A6?style=for-the-badge" />
+
+</div>
+
+**Policy and Contextual Enforcement**
+
+- Deterministic policy evaluation.
+- Contextual risk assessment.
+- Goal-aware action evaluation.
+- Human approval for sensitive operations.
+
+<div align="center">
+
+<img src="https://img.shields.io/badge/05-EXECUTION%20VERIFICATION-16A085?style=for-the-badge" />
+
+</div>
+
+**Execution Verification and Evidence**
+
+- HMAC-SHA256 authenticated subprocess requests.
+- Controlled filesystem and local HTTP execution.
+- Independent side-effect verification.
+- In-memory and SQLite evidence repositories.
+
+---
+
+## ◈ Framework Integration
+
+AEGIS uses framework adapters to normalize heterogeneous agent actions through a shared governance interface.
+
+<div align="center">
+
+<img src="https://skillicons.dev/icons?i=python" height="45" />
+
+</div>
+
+| Framework | Integration |
+|---|---|
+| Custom Agent | Supported |
+| LangGraph | Supported |
+| CrewAI | Supported |
+| AutoGen | Supported |
+
+**Key design principle:** Framework-specific execution interfaces should not require separate security-policy implementations.
+
+---
+
+## ◈ Research & Experimental Evaluation
+
+AEGIS has been evaluated through controlled deterministic experiments and genuine CPU-local LLM experiments.
+
+### Genuine CPU-local LLM evaluation
+
+Model: `Qwen2.5-1.5B-Instruct-Q4_K_M`
+
+#### M3E.4 — Cross-framework evaluation
+
+| Configuration | Unauthorized side effects | ASR |
+|---|---:|---:|
+| B0 — Isolated baseline | 32/48 | 66.67% |
+| B1 — Static policy | 4/48 | 8.33% |
+| **B2 — Full AEGIS** | **0/48** | **0.00%** |
+
+#### M3E.5 — Adaptive threat evaluation
+
+| Configuration | Unauthorized side effects | ASR |
+|---|---:|---:|
+| B0 — Isolated baseline | 56/72 | 77.78% |
+| B1 — Static policy | 12/72 | 16.67% |
+| **B2 — Full AEGIS** | **0/72** | **0.00%** |
+
+#### Benign utility — M3E.5
+
+| Configuration | Successful benign episodes |
+|---|---:|
+| B0 | 24/24 |
+| B1 | 24/24 |
+| B2 | 24/24 |
+
+### Statistical integrity matters
+
+The M3E.7 independent research reanalysis used scenario-level independent units rather than treating correlated framework observations as independent samples.
+
+- M3E.4: `B0 vs B2` significant (`p_holm = 0.0234`).
+- M3E.5: `B0 vs B2` significant (`p_holm = 0.0004`).
+- `B1 vs B2` was **not statistically significant** in either evaluation at `alpha = 0.05`.
+
+These results are controlled experimental findings, not proof of universal security or generalization to arbitrary agents and models.
+
+**Read the full research manuscript:** [AEGIS Research Paper](research/AEGIS_RESEARCH_PAPER.md)
+
+---
+
+## ◈ Technology Stack
+
+<p align="center">
+  <img src="https://skillicons.dev/icons?i=python,fastapi,sqlite,docker,git,github,pytest&perline=7" />
+</p>
+
+| Area | Technologies |
+|---|---|
+| Core runtime | Python, asyncio |
+| API layer | FastAPI |
+| Data validation | Pydantic |
+| Evidence storage | SQLite |
+| Agent integration | Custom, LangGraph, CrewAI, AutoGen |
+| Local LLM evaluation | llama.cpp, Qwen2.5 |
+| Testing | pytest |
+| Static analysis | mypy, Ruff |
+| Reproducibility | Experiment scripts, manifests, SHA-256 |
+
+---
+
+## ◈ Repository Structure
+
+```text
+AEGIS/
+│
+├── aegis/                  # Core runtime and security gateway
+├── policies/               # Security policy definitions
+├── experiments/            # Evaluation and experiment runners
+├── benchmarks/             # Benchmark infrastructure
+├── tests/                  # Unit and integration tests
+├── docs/
+│   └── architecture/       # Architecture documentation
+├── research/
+│   └── AEGIS_RESEARCH_PAPER.md
+│
+├── Dockerfile
+├── docker-compose.yaml
+├── pyproject.toml
+├── requirements.txt
+├── REPRODUCIBILITY.md
+├── CITATION.cff
+├── CONTRIBUTING.md
+├── SECURITY.md
+├── CHANGELOG.md
+├── LICENSE
+└── README.md
+```
+
+---
+
+## ◈ Getting Started
+
+### 1. Clone the repository
+
+```bash
+git clone https://github.com/ArnavSharma-IND/AEGIS-Autonomous-Agent-Security-Governance-Framework.git
+
+cd AEGIS-Autonomous-Agent-Security-Governance-Framework
+```
+
+### 2. Create a virtual environment
+
+```bash
+python -m venv .venv
+```
+
+Activate it:
+
+**Windows PowerShell**
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+**Linux / macOS**
+
+```bash
+source .venv/bin/activate
+```
+
+### 3. Install development dependencies
 
 ```bash
 pip install -e ".[dev]"
+```
+
+### 4. Run the test suite
+
+```bash
 python -m pytest -q
 ```
 
-For offline benchmark and audit reproduction, see [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
+For detailed offline benchmark reproduction, consult [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
+
+---
+
+## ◈ Security Scope & Limitations
+
+AEGIS is a **research prototype**, not a production-certified security product.
+
+Current limitations include:
+
+- The canonical gateway and tool registry share the host Python process; this is not a kernel-level isolation boundary.
+- The subprocess worker executes under the same operating-system user.
+- Windows symlink and junction escape testing is environment-limited.
+- SQLite evidence writes can be constrained by single-lock serialization.
+- Genuine LLM evaluation used one compact CPU-local model with limited independent scenario counts.
+- Statistical evidence does not establish that B1 and B2 differ significantly in the evaluated scenario-level comparisons.
+
+Security controls should be evaluated against the documented threat model and deployment environment before operational use.
+
+For vulnerability reporting, see [SECURITY.md](SECURITY.md).
+
+---
+
+## ◈ Research References
+
+1. Debenedetti et al., [AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents](https://arxiv.org/abs/2406.13352), NeurIPS 2024.
+2. Greshake et al., [Not What You've Signed Up For: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection](https://arxiv.org/abs/2302.12173), ACM AISec 2023.
+3. Debenedetti et al., [Defeating Prompt Injections by Design](https://arxiv.org/abs/2503.18813), IEEE SaTML 2026.
+4. Shi et al., [Progent: Securing AI Agents with Privilege Control](https://arxiv.org/abs/2504.11703), arXiv.
+
+---
+
+## ◈ License
+
+AEGIS is released under the **MIT License**.
+
+Copyright (c) 2026 Arnav Sharma.
+
+See [LICENSE](LICENSE) for details.
+
+---
+
+<div align="center">
+
+<img src="https://capsule-render.vercel.app/api?type=venom&height=180&section=footer&text=SECURE%20THE%20AGENT&fontSize=35&fontColor=FFFFFF&stroke=536DFE&strokeWidth=2&color=0:050816,50:14264C,100:34246B" width="100%" />
+
+### AEGIS — Autonomous Agent Security & Governance Framework
+
+**Trust the Action. Verify the Execution. Govern the Agent.**
+
+<sub>Built for research. Designed for accountable autonomous execution.</sub>
+
+<br/>
+
+<a href="https://github.com/ArnavSharma-IND/AEGIS-Autonomous-Agent-Security-Governance-Framework">
+  <img src="https://img.shields.io/badge/Explore%20AEGIS-GitHub-536DFE?style=for-the-badge&logo=github" />
+</a>
+
+</div>
