@@ -8,4 +8,4 @@
 - **Secret & Path Scan:** `0` hits across `253` scanned files.
 - **Mypy (`python -m mypy aegis`):** Reduced from `6` errors to `2` missing-stub errors (`yaml`, `agentdojo`) across `90` files.
 - **Ruff (`python -m ruff check aegis experiments tests --statistics`):** `2,148` style/lint items (`1,708` `E501`, `220` `E402`, `112` `F401`, `22` `I001`, `86` minor items) — intentionally left untouched to preserve historical experiment scripts.
-- **Environment Note:** `git` commands resolve upward to `<USER_HOME>\.git` (no dedicated `.git` inside `AEGIS/`).
+- **Environment Note:** `git` commands resolve upward to `C:\Users\Arnav Sharma\.git` (no dedicated `.git` inside `AEGIS/`).

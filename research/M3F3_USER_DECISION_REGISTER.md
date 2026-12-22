@@ -16,10 +16,10 @@
 ---
 
 ## 2. Dedicated Git Repository Procedure
-- **Verified Current State:** `<AEGIS_ROOT>` has **no** `.git` directory and currently resolves upward to the parent user-directory repo `<USER_HOME>\.git` (`master`, no commits).
+- **Verified Current State:** `C:\Users\Arnav Sharma\Desktop\AEGIS` has **no** `.git` directory and currently resolves upward to the parent user-directory repo `C:\Users\Arnav Sharma\.git` (`master`, no commits).
 - **Safe Initialization Procedure (When Authorized by User):**
   1. Remove or exclude `release_staging/` so it is not committed into the repository.
-  2. Run `git init -b main` specifically inside `<AEGIS_ROOT>`.
+  2. Run `git init -b main` specifically inside `C:\Users\Arnav Sharma\Desktop\AEGIS`.
   3. Verify `git status` excludes `.env`, `local_runtime/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`, and `*.db`.
   4. Review staged files and create the initial commit only after `LICENSE` is added.
 

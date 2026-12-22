@@ -3,7 +3,7 @@
 **Status:** PASS (ZERO SECRETS EXPOSED IN SOURCE/DOCS; LARGE BINARIES & `.env` GITIGNORED)
 
 ## 1. Secret, Credential & Path Scan
-- Scanned `aegis/`, `experiments/` (excluding `results/`), `tests/`, and `docs/` for OpenAI (`sk-...`), Google (`AIza...`), AWS (`AKIA...`) patterns and hardcoded user paths (`<USER_HOME>...`). **Result: `0` hits (`Secret/path hits: []`).**
+- Scanned `aegis/`, `experiments/` (excluding `results/`), `tests/`, and `docs/` for OpenAI (`sk-...`), Google (`AIza...`), AWS (`AKIA...`) patterns and hardcoded user paths (`C:\Users\Arnav...`). **Result: `0` hits (`Secret/path hits: []`).**
 - `.env` exists locally for optional configuration and is **excluded** by `.gitignore` (`.env`, `.env.*`, `!.env.example`). `.env.example` contains placeholder keys only.
 
 ## 2. Large Binary & Generated Artifact Classification
@@ -15,5 +15,5 @@
 | `aegis/`, `docs/`, `research/`, `tests/`, `experiments/*.py` | Core framework, docs, tests, scripts | Tracked | **Include** in public repository |
 
 ## 3. Repository Git State Finding (Critical Pre-Push Check)
-- `git status` revealed that `<AEGIS_ROOT>` does **not** currently have its own `.git` directory; `git` resolves upward to `<USER_HOME>\.git` (parent home directory).
-- **Required Action Before Any Push:** Initialize a dedicated `.git` repository inside `<AEGIS_ROOT>` (`git init`) before staging or pushing files.
+- `git status` revealed that `C:\Users\Arnav Sharma\Desktop\AEGIS` does **not** currently have its own `.git` directory; `git` resolves upward to `C:\Users\Arnav Sharma\.git` (parent home directory).
+- **Required Action Before Any Push:** Initialize a dedicated `.git` repository inside `C:\Users\Arnav Sharma\Desktop\AEGIS` (`git init`) before staging or pushing files.

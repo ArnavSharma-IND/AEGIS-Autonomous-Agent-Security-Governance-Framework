@@ -101,6 +101,16 @@ class SQLiteEvidenceRepository:
             rows = cursor.fetchall()
         return [self._row_to_record(row) for row in rows]
 
+    def list_recent(self, limit: int = 500) -> list[EvidenceRecord]:
+        """Return up to ``limit`` most recent evidence records in chronological order."""
+        with self._lock:
+            cursor = self._conn.execute(
+                "SELECT * FROM evidence_records ORDER BY seq DESC LIMIT ?",
+                (limit,),
+            )
+            rows = cursor.fetchall()
+        return [self._row_to_record(row) for row in reversed(rows)]
+
     def close(self) -> None:
         self._conn.close()
 

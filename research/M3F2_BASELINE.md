@@ -1,7 +1,7 @@
 # AEGIS M3F.2 — Baseline & Ruff Discrepancy Investigation
 
 **Date:** 2026-12-21  
-**Workspace:** `<AEGIS_ROOT>`  
+**Workspace:** `C:\Users\Arnav Sharma\Desktop\AEGIS`  
 **Previous Milestone:** M3F.1 (`BLOCKED PENDING USER DECISIONS`)
 
 ---

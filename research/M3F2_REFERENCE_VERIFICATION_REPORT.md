@@ -3,7 +3,7 @@
 **Date:** 2026-12-21  
 **Target Document:** `research/AEGIS_RESEARCH_PAPER.md`  
 **Verification Method Attempted:** `search_web` candidate discovery + `browser` subagent (`chrome_devtools`) direct page inspection  
-**Limitation Encountered:** `chrome_devtools` could not connect to Chrome (`DevToolsActivePort` not found at `<CHROME_USER_DATA>/DevToolsActivePort`). Per M3F.2 rules (*"Do not cite a paper based only on a search-result snippet... If browsing is unavailable, document the limitation instead of inventing verification... If a source cannot be verified, leave the placeholder intact"*), **all four `[REFERENCE VERIFICATION REQUIRED]` placeholders remain intact in `research/AEGIS_RESEARCH_PAPER.md`**.
+**Limitation Encountered:** `chrome_devtools` could not connect to Chrome (`DevToolsActivePort` not found at `C:\Users\Arnav Sharma\AppData\Local\Google\Chrome\User Data\DevToolsActivePort`). Per M3F.2 rules (*"Do not cite a paper based only on a search-result snippet... If browsing is unavailable, document the limitation instead of inventing verification... If a source cannot be verified, leave the placeholder intact"*), **all four `[REFERENCE VERIFICATION REQUIRED]` placeholders remain intact in `research/AEGIS_RESEARCH_PAPER.md`**.
 
 ---
 

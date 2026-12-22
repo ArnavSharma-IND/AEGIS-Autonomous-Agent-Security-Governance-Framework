@@ -8,7 +8,7 @@
 ## 1. Hygiene Scan Summary
 - **Real Secrets / API Keys:** `0` across all `research/` files.
 - **Internal Execution Logs / Task IDs:** `0` Antigravity task/conversation IDs exposed.
-- **Local Windows Paths (`<USER_HOME>...` / `<USER_HOME>...`):** Found in `11` M3F/M3F.1/M3F.2/M3F.3 audit reports (workspace root path and Chrome profile path); `0` in `research/AEGIS_RESEARCH_PAPER.md`, `research/tables/`, or `docs/`.
+- **Local Windows Paths (`C:\Users\Arnav Sharma...` / `C:/Users/Arnav Sharma...`):** Found in `11` M3F/M3F.1/M3F.2/M3F.3 audit reports (workspace root path and Chrome profile path); `0` in `research/AEGIS_RESEARCH_PAPER.md`, `research/tables/`, or `docs/`.
 - **Reproducibility Details Preserved:** All model parameters (`Qwen2.5-1.5B-Instruct-Q4_K_M.gguf`, `n_gpu_layers=0`, `ctx_size=2048`), M3E.7 statistical corrections, `28/28` SHA-256 manifest checks, and limitations remain intact.
 
 ---

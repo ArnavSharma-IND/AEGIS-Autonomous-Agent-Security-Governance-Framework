@@ -1,5 +1,7 @@
  <div align="center">
 
+<img src="https://capsule-render.vercel.app/api?type=venom&height=300&text=AEGIS&fontSize=100&fontColor=FFFFFF&stroke=5B8CFF&strokeWidth=2&animation=fadeIn&color=0:050816,45:101B3D,100:34246B&desc=AUTONOMOUS%20AGENT%20SECURITY%20%26%20GOVERNANCE&descSize=17&descAlignY=72&fontAlignY=42" width="100%" />
+
 # AEGIS
 ### Autonomous Agent Security & Governance Framework
 
@@ -275,7 +277,7 @@ AEGIS/
 │   └── AEGIS_RESEARCH_PAPER.md
 │
 ├── Dockerfile
-├── docker-compose.yaml
+├── docker-compose.yml
 ├── pyproject.toml
 ├── requirements.txt
 ├── REPRODUCIBILITY.md
@@ -331,7 +333,21 @@ pip install -e ".[dev]"
 python -m pytest -q
 ```
 
-For detailed offline benchmark reproduction, consult [REPRODUCIBILITY.md](REPRODUCIBILITY.md).
+For detailed offline benchmark reproduction, consult [REPRODUCIBILITY.md](REPRODUCIBILITY.md) and [M4_9_REPRODUCIBILITY_GUIDE.md](docs/M4_9_REPRODUCIBILITY_GUIDE.md).
+
+---
+
+## ◈ Control Center, File Inspection & Analytics (M4.0–M4.9)
+
+AEGIS includes a local FastAPI Control Center (`aegis/control_center/`) with dedicated views for **Overview**, **Agent Inventory**, **Action History**, **Framework Integrations**, **Security Events**, **File Inspection** (`A. INSPECT`, `B. TEST`, `C. OPERATIONS`), and **Interactive Security Analytics** (`/api/analytics`).
+
+Start the Control Center locally (loopback only):
+
+```bash
+python -m aegis.control_center.app
+```
+
+Then open `http://127.0.0.1:8765/`. For the full 12-step walkthrough, see [M4_9_USER_DEMONSTRATION_GUIDE.md](docs/M4_9_USER_DEMONSTRATION_GUIDE.md) and [M4_9_SECURITY_LIMITATIONS.md](docs/M4_9_SECURITY_LIMITATIONS.md).
 
 ---
 

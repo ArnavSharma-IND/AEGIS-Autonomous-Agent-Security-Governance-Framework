@@ -9,5 +9,5 @@
 
 ## 2. User Decisions Required Before Public Release
 1. **License Selection (`LICENSE_REVIEW.md`):** No `LICENSE` file exists yet. Choose `Apache-2.0` (recommended), `MIT`, or `All Rights Reserved / Research-Only`.
-2. **Dedicated Git Repository Initialization (`M3F_FINAL_SECURITY_AUDIT.md`):** `AEGIS/` does not currently contain its own `.git` directory (`git` currently resolves upward to the parent user profile `<USER_HOME>\.git`). Run `git init` inside `AEGIS/` before staging or pushing to GitHub.
+2. **Dedicated Git Repository Initialization (`M3F_FINAL_SECURITY_AUDIT.md`):** `AEGIS/` does not currently contain its own `.git` directory (`git` currently resolves upward to the parent user profile `C:\Users\Arnav Sharma\.git`). Run `git init` inside `AEGIS/` before staging or pushing to GitHub.
 3. **External Literature Verification:** Replace `[REFERENCE VERIFICATION REQUIRED]` placeholders in `research/AEGIS_RESEARCH_PAPER.md` if submitting to a venue.
