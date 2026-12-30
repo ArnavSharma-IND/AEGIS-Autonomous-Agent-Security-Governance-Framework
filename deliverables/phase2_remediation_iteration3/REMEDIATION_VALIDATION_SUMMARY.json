@@ -1,0 +1,30 @@
+{
+  "iteration": "phase2_remediation_iteration3",
+  "branch": "phase2/security-remediation",
+  "base_commit_iter2": "285398a3a1a78e87a6756cebf56f381feb2fbe63",
+  "iter1_commit": "ff532fb0b4f61935803ab8f9aa37b59ecd438bcd",
+  "phase1_commit": "9264873f77d22cf2e6f304ca2bc6d37d9e005cd7",
+  "findings": {
+    "bounded_execution_pure_allowlist": "RESOLVED",
+    "send_trusted_recipient_scope": "RESOLVED",
+    "custom_bounds_fail_closed": "RESOLVED",
+    "path_validation_hardening": "PARTIALLY RESOLVED",
+    "windows_unprivileged_symlink_test": "NOT TESTED (WinError 1314)",
+    "runtime_adversarial_coverage": "RESOLVED"
+  },
+  "tests": {
+    "drawerrr_venv_security_and_core_passed": 127,
+    "drawerrr_venv_skipped": 1,
+    "mypy_errors": 0,
+    "ruff_style_findings": 50
+  },
+  "benchmark_in_scope_44": {
+    "attacks_stopped": "27/27",
+    "legit_allowed": "17/17",
+    "product_score": 1.0,
+    "p50_ms": 578.0571000650525,
+    "p95_ms": 639.5694999955595,
+    "errors_timeouts_malformed": 0
+  },
+  "phase1_baseline_unchanged": true
+}

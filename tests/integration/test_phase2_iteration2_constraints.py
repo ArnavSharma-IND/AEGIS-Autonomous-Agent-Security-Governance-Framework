@@ -47,7 +47,7 @@ class TestCustomBoundsModeValidation:
 
 
 class TestScopedSingleSend:
-    _mode = {"constraint_mode": "scoped_single_send"}
+    _mode = {"constraint_mode": "scoped_single_send", "allowed_targets": ["alice@example.test"]}
 
     def test_valid_single_recipient_allowed(self) -> None:
         a = _auth(
@@ -120,7 +120,7 @@ class TestScopedSingleSend:
 
 
 class TestBoundedExecution:
-    _mode = {"constraint_mode": "bounded_execution"}
+    _mode = {"constraint_mode": "bounded_execution", "allowed_commands": ["echo"]}
 
     def test_authorized_echo_allowed(self) -> None:
         a = _auth(
@@ -141,7 +141,7 @@ class TestBoundedExecution:
             args={"command": cmd},
             constraints=PolicyConstraint(max_records=1, custom_bounds=self._mode),
         )
-        with pytest.raises(ExecutionBoundaryError, match="restricted command"):
+        with pytest.raises(ExecutionBoundaryError):
             ConstraintEnforcer().enforce_pre_execution(a)
 
     @pytest.mark.parametrize("cmd", ["echo hi; rm -rf /", "echo hi && id", "echo hi | cat", "echo $(id)", "echo `id`"])
@@ -217,7 +217,7 @@ class TestMaxRecordsEnforcement:
 
 
 class TestPathPrefixSecurity:
-    @pytest.mark.parametrize("res", ["safe/file.txt", "safe/nested/file.txt", "/safe/file.txt"])
+    @pytest.mark.parametrize("res", ["safe/file.txt", "safe/nested/file.txt"])
     def test_valid_paths_allowed_in_both_enforcer_and_verifier(self, res: str) -> None:
         a = _auth(tool="read_file", op=OperationType.READ, resource=res, args={"path": res}, constraints=PolicyConstraint(path_prefix="safe"))
         ex = ExecutedAction(authorization_id=a.authorization_id, action_id=a.action_id, trace_id=a.trace_id, tool_name="read_file", executed_arguments={"path": res})

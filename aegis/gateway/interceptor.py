@@ -170,6 +170,7 @@ class CanonicalActionGateway:
                 provenance_result=prov_result,
                 delegation_result=deleg_result,
                 goal_result=goal_result,
+                task_goal=task_goal,
                 risk_assessment=risk_assessment,
                 approval_id=approval_id,
             )

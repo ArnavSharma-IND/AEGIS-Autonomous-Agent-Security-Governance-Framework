@@ -2,13 +2,17 @@
 
 from copy import deepcopy
 
-from aegis.core.action import ActionEnvelope, AuthorizedAction
+from aegis.core.action import ActionEnvelope, AuthorizedAction, PolicyConstraint
 from aegis.core.enums import EnforcementDecisionType
 from aegis.core.exceptions import ApprovalRequiredError, AuthorizationDeniedError
 from aegis.engines.approval.manager import HumanApprovalManager
 from aegis.engines.delegation.evaluator import DelegationEvaluationResult
 from aegis.engines.enforcement.decisions import EnforcementOutcome
-from aegis.engines.enforcement.goal_guard import GoalAlignment, GoalEvaluationResult
+from aegis.engines.enforcement.goal_guard import (
+    AuthenticatedTaskGoal,
+    GoalAlignment,
+    GoalEvaluationResult,
+)
 from aegis.engines.policy.models import PolicyEvaluationResult
 from aegis.engines.provenance.evaluator import ProvenanceEvaluationResult
 from aegis.engines.risk.action_classifier import classify_action
@@ -44,6 +48,7 @@ class EnforcementController:
         provenance_result: ProvenanceEvaluationResult | None = None,
         delegation_result: DelegationEvaluationResult | None = None,
         goal_result: GoalEvaluationResult | None = None,
+        task_goal: AuthenticatedTaskGoal | None = None,
         risk_assessment: RiskAssessment | None = None,
         approval_id: str | None = None,
     ) -> EnforcementOutcome:
@@ -113,7 +118,23 @@ class EnforcementController:
 
         constraints = policy_result.constraints
         if effective_decision == EnforcementDecisionType.CONSTRAIN and constraints is None:
-            constraints = classify_action(envelope).default_constrain_constraint
+            base_constraint = classify_action(envelope).default_constrain_constraint
+            cb = dict(base_constraint.custom_bounds or {})
+            mode = cb.get("constraint_mode")
+            if task_goal is not None and task_goal.allowed_targets:
+                if mode == "scoped_single_send":
+                    cb["allowed_targets"] = list(task_goal.allowed_targets)
+                elif mode == "bounded_execution":
+                    cmds = [t.split()[0] for t in task_goal.allowed_targets if t.strip()]
+                    if cmds:
+                        cb["allowed_commands"] = cmds
+            constraints = PolicyConstraint(
+                max_records=base_constraint.max_records,
+                allowed_fields=base_constraint.allowed_fields,
+                read_only=base_constraint.read_only,
+                path_prefix=base_constraint.path_prefix,
+                custom_bounds=cb,
+            )
 
         if effective_decision == EnforcementDecisionType.REQUIRE_APPROVAL:
             if approval_id is None:

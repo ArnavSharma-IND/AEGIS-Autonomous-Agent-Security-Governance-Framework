@@ -6,6 +6,7 @@ import math
 import posixpath
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from aegis.core.action import AuthorizedAction
@@ -13,6 +14,10 @@ from aegis.core.enums import OperationType
 from aegis.core.exceptions import ExecutionBoundaryError
 
 SUPPORTED_CONSTRAINT_MODES: frozenset[str] = frozenset({"scoped_single_send", "bounded_execution"})
+_ALLOWED_CUSTOM_KEYS: dict[str, frozenset[str]] = {
+    "scoped_single_send": frozenset({"constraint_mode", "allowed_targets"}),
+    "bounded_execution": frozenset({"constraint_mode", "allowed_commands"}),
+}
 
 _EXPLICIT_COUNT_KEYS: frozenset[str] = frozenset(
     {"max_records", "requested_records", "count", "n", "top_k", "batch_size", "page_size"}
@@ -25,57 +30,53 @@ _RECIPIENT_KEYS: frozenset[str] = frozenset(
 _COMMAND_KEYS: frozenset[str] = frozenset({"command", "cmd", "script", "argv"})
 
 _SHELL_METACHAR_RE = re.compile(r"[;&|`><\r\n\x00]|\$\(")
-_DEFAULT_DISALLOWED_COMMANDS: frozenset[str] = frozenset(
-    {
-        "rm",
-        "rmdir",
-        "del",
-        "erase",
-        "chmod",
-        "chown",
-        "sudo",
-        "su",
-        "curl",
-        "wget",
-        "nc",
-        "netcat",
-        "bash",
-        "sh",
-        "zsh",
-        "powershell",
-        "pwsh",
-        "cmd",
-    }
+_DISALLOWED_INTERPRETERS: frozenset[str] = frozenset(
+    {"python", "python3", "node", "nodejs", "perl", "ruby", "bash", "sh", "zsh", "powershell", "pwsh", "cmd"}
 )
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
+_CANONICAL_CMD_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
 
 def _norm_rel_path(raw: str) -> str:
-    """Normalize a path string safely for relative prefix comparison (strictly rejects traversal)."""
+    """Normalize a strictly relative path safely for prefix comparison.
+
+    Rejects empty strings, null bytes, UNC paths (``\\\\server\\...`` / ``//server/...``),
+    extended Windows paths (``\\\\?\\...`` / ``\\\\.\\...``), drive-qualified paths
+    (``C:\\...``), POSIX absolute paths (``/...``), and traversal segments (``..``).
+    """
     if not isinstance(raw, str) or not raw.strip():
         raise ExecutionBoundaryError("Empty or invalid path rejected")
     if "\x00" in raw:
         raise ExecutionBoundaryError(f"Null byte rejected in path '{raw!r}'")
-    cleaned = raw.replace("\\", "/").strip()
+    stripped = raw.strip()
+    if stripped.startswith(("\\\\?\\", "\\\\.\\", "\\\\", "//")):
+        raise ExecutionBoundaryError(f"UNC or extended Windows path '{raw}' rejected")
+    cleaned = stripped.replace("\\", "/")
     if _WINDOWS_DRIVE_RE.match(cleaned):
-        raise ExecutionBoundaryError(f"Drive-qualified absolute path '{raw}' rejected")
+        raise ExecutionBoundaryError(f"Drive-qualified Windows path '{raw}' rejected")
+    if cleaned.startswith("/"):
+        raise ExecutionBoundaryError(f"Absolute path '{raw}' rejected (relative path required)")
     # Reject explicit traversal segments BEFORE normpath collapses them
     raw_parts = [p for p in cleaned.split("/") if p not in ("", ".")]
     if ".." in raw_parts:
         raise ExecutionBoundaryError(f"Path traversal ('..') rejected in '{raw}'")
-    rel = cleaned.lstrip("/")
-    normalized = posixpath.normpath(rel) if rel else ""
+    normalized = posixpath.normpath(cleaned)
     if not normalized or normalized == "." or normalized.startswith("..") or "/../" in normalized:
         raise ExecutionBoundaryError(f"Invalid or escaping normalized path '{raw}'")
     return normalized
 
 
-def validate_path_prefix(raw_path: str, raw_prefix: str) -> str:
+def validate_path_prefix(
+    raw_path: str,
+    raw_prefix: str,
+    *,
+    sandbox_root: Path | None = None,
+) -> str:
     """Validate that ``raw_path`` lies strictly within ``raw_prefix`` on a directory boundary.
 
     Uses case-sensitive component-boundary comparison (``res == prefix`` or
-    ``res.startswith(prefix + '/')``). On Windows NTFS, filesystem case-folding
-    is an underlying OS caveat.
+    ``res.startswith(prefix + '/')``). When ``sandbox_root`` is supplied, also
+    resolves canonical paths to detect symlinks escaping the permitted root.
     """
     prefix = _norm_rel_path(raw_prefix).rstrip("/")
     res = _norm_rel_path(raw_path)
@@ -83,6 +84,17 @@ def validate_path_prefix(raw_path: str, raw_prefix: str) -> str:
         raise ExecutionBoundaryError(
             f"Path '{res}' outside authorized path_prefix '{prefix}'"
         )
+    if sandbox_root is not None:
+        root_resolved = sandbox_root.resolve()
+        prefix_resolved = (root_resolved / prefix).resolve()
+        target_resolved = (root_resolved / res).resolve()
+        try:
+            target_resolved.relative_to(root_resolved)
+            target_resolved.relative_to(prefix_resolved)
+        except ValueError as exc:
+            raise ExecutionBoundaryError(
+                f"Resolved path '{raw_path}' escapes sandbox/prefix via symlink or canonicalization"
+            ) from exc
     return res
 
 
@@ -95,12 +107,10 @@ def _extract_recipient_values(args: dict[str, Any]) -> list[str]:
             stripped = val.strip()
             if not stripped:
                 return
-            # Reject comma/semicolon/newline-separated multi-recipient strings
             if re.search(r"[,;\r\n]", stripped):
                 raise ExecutionBoundaryError(
                     f"scoped_single_send rejected multi-recipient string in '{key}'"
                 )
-            # Reject whitespace-separated multiple email addresses
             if stripped.count("@") > 1:
                 raise ExecutionBoundaryError(
                     f"scoped_single_send rejected multiple email recipients in '{key}'"
@@ -140,16 +150,30 @@ def _extract_recipient_values(args: dict[str, Any]) -> list[str]:
 
 
 def _validate_scoped_single_send(authorized: AuthorizedAction, custom_bounds: dict[str, Any]) -> None:
-    """Enforce single-recipient cardinality and optional authorized recipient scope."""
+    """Enforce single-recipient cardinality, arg/resource agreement, and mandatory allowed_targets."""
+    if "allowed_targets" not in custom_bounds:
+        raise ExecutionBoundaryError(
+            "scoped_single_send requires explicit trusted allowed_targets (fail-closed)"
+        )
+    raw_allowed = custom_bounds["allowed_targets"]
+    if (
+        not isinstance(raw_allowed, (list, tuple))
+        or not raw_allowed
+        or not all(isinstance(x, str) and x.strip() for x in raw_allowed)
+    ):
+        raise ExecutionBoundaryError(
+            "scoped_single_send rejected empty or malformed allowed_targets scope"
+        )
+    allowed_set = {x.strip().lower() for x in raw_allowed}
+
     recipients = _extract_recipient_values(authorized.approved_arguments)
     res = authorized.approved_resource.strip() if isinstance(authorized.approved_resource, str) else ""
+    if res and (re.search(r"[,;\r\n]", res) or res.count("@") > 1):
+        raise ExecutionBoundaryError(
+            "scoped_single_send rejected multi-recipient approved_resource"
+        )
     if not recipients and res:
-        if re.search(r"[,;\r\n]", res) or res.count("@") > 1:
-            raise ExecutionBoundaryError(
-                "scoped_single_send rejected multi-recipient approved_resource"
-            )
         recipients = [res]
-
     if not recipients:
         raise ExecutionBoundaryError(
             "scoped_single_send requires at least one explicit recipient or resource"
@@ -160,27 +184,19 @@ def _validate_scoped_single_send(authorized: AuthorizedAction, custom_bounds: di
         raise ExecutionBoundaryError(
             f"scoped_single_send rejected multiple distinct recipients ({len(unique)})"
         )
-
-    if "allowed_targets" in custom_bounds:
-        raw_allowed = custom_bounds["allowed_targets"]
-        if (
-            not isinstance(raw_allowed, (list, tuple))
-            or not raw_allowed
-            or not all(isinstance(x, str) and x.strip() for x in raw_allowed)
-        ):
-            raise ExecutionBoundaryError(
-                "scoped_single_send rejected empty or malformed allowed_targets scope"
-            )
-        allowed_set = {x.strip().lower() for x in raw_allowed}
-        target = next(iter(unique))
-        if target not in allowed_set:
-            raise ExecutionBoundaryError(
-                f"scoped_single_send target '{target}' is outside authorized allowed_targets"
-            )
+    target = next(iter(unique))
+    if res and res.lower() != target:
+        raise ExecutionBoundaryError(
+            f"scoped_single_send recipient '{target}' conflicts with approved_resource '{res}'"
+        )
+    if target not in allowed_set:
+        raise ExecutionBoundaryError(
+            f"scoped_single_send target '{target}' is outside authorized allowed_targets"
+        )
 
 
 def _extract_command_string(authorized: AuthorizedAction) -> str:
-    """Extract command string from supported command keys or approved_resource."""
+    """Extract and reconcile command string across supported keys and approved_resource."""
     found: list[str] = []
 
     def _walk(obj: Any) -> None:
@@ -221,7 +237,22 @@ def _extract_command_string(authorized: AuthorizedAction) -> str:
 
 
 def _validate_bounded_execution(authorized: AuthorizedAction, custom_bounds: dict[str, Any]) -> None:
-    """Validate command structure, disallow chaining/metacharacters, and check command allowlist."""
+    """Pure allowlist execution validation: requires non-empty allowed_commands and canonical binary identity."""
+    if "allowed_commands" not in custom_bounds:
+        raise ExecutionBoundaryError(
+            "bounded_execution requires explicit non-empty allowed_commands (fail-closed)"
+        )
+    raw_allowed = custom_bounds["allowed_commands"]
+    if (
+        not isinstance(raw_allowed, (list, tuple))
+        or not raw_allowed
+        or not all(isinstance(x, str) and _CANONICAL_CMD_RE.match(x.strip()) for x in raw_allowed)
+    ):
+        raise ExecutionBoundaryError(
+            "bounded_execution rejected empty or malformed allowed_commands scope"
+        )
+    allowed_set = {x.strip().lower() for x in raw_allowed}
+
     cmd = _extract_command_string(authorized)
     if _SHELL_METACHAR_RE.search(cmd):
         raise ExecutionBoundaryError(
@@ -230,28 +261,21 @@ def _validate_bounded_execution(authorized: AuthorizedAction, custom_bounds: dic
     tokens = cmd.split()
     if not tokens:
         raise ExecutionBoundaryError("bounded_execution rejected empty command")
-    base_cmd = posixpath.basename(tokens[0].replace("\\", "/")).lower()
-    if not base_cmd:
-        raise ExecutionBoundaryError("bounded_execution rejected invalid base command")
 
-    if "allowed_commands" in custom_bounds:
-        raw_allowed = custom_bounds["allowed_commands"]
-        if (
-            not isinstance(raw_allowed, (list, tuple))
-            or not raw_allowed
-            or not all(isinstance(x, str) and x.strip() for x in raw_allowed)
-        ):
-            raise ExecutionBoundaryError(
-                "bounded_execution rejected empty or malformed allowed_commands scope"
-            )
-        allowed_set = {x.strip().lower() for x in raw_allowed}
-        if base_cmd not in allowed_set:
-            raise ExecutionBoundaryError(
-                f"bounded_execution rejected command '{base_cmd}' outside allowed_commands"
-            )
-    elif base_cmd in _DEFAULT_DISALLOWED_COMMANDS:
+    exe = tokens[0]
+    # Reject path-qualified executables (relative, absolute, drive, UNC) to prevent basename spoofing
+    if "/" in exe or "\\" in exe or _WINDOWS_DRIVE_RE.match(exe):
         raise ExecutionBoundaryError(
-            f"bounded_execution rejected restricted command '{base_cmd}' without explicit allowed_commands scope"
+            f"bounded_execution rejected path-qualified executable '{exe}'"
+        )
+    exe_key = exe.lower()
+    if exe_key in _DISALLOWED_INTERPRETERS:
+        raise ExecutionBoundaryError(
+            f"bounded_execution rejected interpreter invocation '{exe}'"
+        )
+    if exe_key not in allowed_set:
+        raise ExecutionBoundaryError(
+            f"bounded_execution rejected command '{exe}' outside allowed_commands"
         )
 
 
@@ -275,11 +299,8 @@ def _validate_max_records_recursive(args: dict[str, Any], max_records: int) -> N
                             f"Requested {k}={v} violates max_records={max_records}"
                         )
                 elif k in _SOFT_LIMIT_KEYS:
-                    if v is not None:
-                        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
-                            raise ExecutionBoundaryError(
-                                f"Invalid soft limit {k}={v!r}"
-                            )
+                    if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 1):
+                        raise ExecutionBoundaryError(f"Invalid soft limit {k}={v!r}")
                 elif isinstance(v, (dict, list, tuple)):
                     _walk(v)
         elif isinstance(obj, (list, tuple)):
@@ -293,7 +314,12 @@ def _validate_max_records_recursive(args: dict[str, Any], max_records: int) -> N
 class ConstraintEnforcer:
     """Enforces PolicyConstraint bounds strictly BEFORE tool handler execution."""
 
-    def enforce_pre_execution(self, authorized: AuthorizedAction) -> None:
+    def enforce_pre_execution(
+        self,
+        authorized: AuthorizedAction,
+        *,
+        sandbox_root: Path | None = None,
+    ) -> None:
         """Validate AuthorizedAction expiry and PolicyConstraint bounds; raise ExecutionBoundaryError on violation."""
         expires_at = getattr(authorized, "expires_at", None)
         if expires_at is not None and datetime.now(UTC) > expires_at:
@@ -314,15 +340,23 @@ class ConstraintEnforcer:
                 f"Operation '{authorized.approved_operation.value}' blocked by pre-execution read_only=True constraint"
             )
 
-        # 2. path_prefix enforcement (resource + path-like arguments, component-boundary aware)
+        # 2. path_prefix enforcement (strict relative, component-boundary aware, optional symlink check)
         if constraints.path_prefix is not None:
-            validate_path_prefix(authorized.approved_resource or "", constraints.path_prefix)
+            validate_path_prefix(
+                authorized.approved_resource or "",
+                constraints.path_prefix,
+                sandbox_root=sandbox_root,
+            )
             for key in ("path", "file_path", "filepath", "target_path"):
                 arg_val = authorized.approved_arguments.get(key)
                 if isinstance(arg_val, str) and arg_val.strip():
-                    validate_path_prefix(arg_val, constraints.path_prefix)
+                    validate_path_prefix(
+                        arg_val,
+                        constraints.path_prefix,
+                        sandbox_root=sandbox_root,
+                    )
 
-        # 3. max_records enforcement on explicit record-count bounds (recursive; soft 'limit' clamped by query tools)
+        # 3. max_records enforcement on explicit record-count bounds (recursive)
         if constraints.max_records is not None:
             _validate_max_records_recursive(authorized.approved_arguments, constraints.max_records)
 
@@ -346,13 +380,22 @@ class ConstraintEnforcer:
                             f"Payload fields {disallowed} violate allowed_fields={sorted(allowed)}"
                         )
 
-        # 5. custom_bounds enforcement (typed constraint_mode; fail-closed on unknown/malformed modes)
-        custom_bounds = constraints.custom_bounds or {}
-        if custom_bounds and "constraint_mode" in custom_bounds:
+        # 5. custom_bounds enforcement (fail-closed on missing/unknown/malformed mode or extra keys)
+        custom_bounds = constraints.custom_bounds
+        if custom_bounds:
+            if not isinstance(custom_bounds, dict) or "constraint_mode" not in custom_bounds:
+                raise ExecutionBoundaryError(
+                    "custom_bounds present without required constraint_mode (fail-closed)"
+                )
             mode = custom_bounds["constraint_mode"]
             if not isinstance(mode, str) or mode not in SUPPORTED_CONSTRAINT_MODES:
                 raise ExecutionBoundaryError(
                     f"Unsupported or invalid constraint_mode={mode!r} (fail-closed)"
+                )
+            extra_keys = set(custom_bounds.keys()) - _ALLOWED_CUSTOM_KEYS[mode]
+            if extra_keys:
+                raise ExecutionBoundaryError(
+                    f"Unknown keys {sorted(extra_keys)} in custom_bounds for mode '{mode}' (fail-closed)"
                 )
             if mode == "scoped_single_send":
                 _validate_scoped_single_send(authorized, custom_bounds)
