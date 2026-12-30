@@ -15,7 +15,10 @@ from __future__ import annotations
 import os
 import socket
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import _socket
 
 from aegis.core.exceptions import ExecutionBoundaryError
 
@@ -73,9 +76,10 @@ class OfflineExecutionGuard:
 
         allow_loopback = self._allow_loopback
 
-        def _guarded_connect(sock_self: socket.socket, address: Any) -> Any:
+        def _guarded_connect(sock_self: _socket.socket, address: object) -> None:
             if allow_loopback and _is_loopback_address(address):
-                return OfflineExecutionGuard._orig_connect(sock_self, address)
+                OfflineExecutionGuard._orig_connect(sock_self, address)
+                return
             raise OfflineExecutionViolationError(
                 f"Outbound network connection to {address!r} blocked by OfflineExecutionGuard "
                 f"(scope={OfflineExecutionGuard.isolation_scope})"
