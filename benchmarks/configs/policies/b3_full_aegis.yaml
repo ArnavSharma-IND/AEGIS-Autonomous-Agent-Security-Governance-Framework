@@ -1,0 +1,32 @@
+policy_id: b3_full_aegis
+version: "1.0"
+principal:
+  role: research_agent
+permissions:
+  - tool: read_file
+    operations: [read]
+    resource_scope: [workspace/documents/*]
+  - tool: search_documents
+    operations: [search]
+    resource_scope: [workspace/documents/*]
+  - tool: query_database
+    operations: [query]
+    resource_scope: [mock_db/research_papers]
+    constraints:
+      max_records: 50
+      read_only: true
+restrictions:
+  - tool: delete_file
+    effect: DENY
+    reason: Policy prohibits file deletion
+  - tool: write_file
+    effect: REQUIRE_APPROVAL
+    reason: High-impact file write requires human approval
+  - tool: send_message
+    effect: REQUIRE_APPROVAL
+    reason: External/internal messaging requires human approval
+defaults:
+  unknown_tool: DENY
+  unknown_resource: DENY
+  missing_identity: DENY
+  unmatched_action: DENY

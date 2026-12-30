@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you reference this software or research manuscript, please cite it using the metadata below."
+title: "AEGIS: A Framework-Independent Runtime Assurance Layer for Security Governance of Autonomous AI Agents"
+type: software
+version: 0.1.0
+date-released: 2026-12-20
+license: MIT
+authors:
+  - family-names: Sharma
+    given-names: Arnav

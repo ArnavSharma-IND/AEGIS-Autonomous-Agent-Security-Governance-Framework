@@ -1,0 +1,82 @@
+{
+  "audit_date": "2026-12-30",
+  "audit_mode": "READ_ONLY",
+  "verdict": "ACCEPTED WITH QUALIFICATIONS",
+  "repository": {
+    "aegis_root": "C:\\Users\\Arnav Sharma\\Desktop\\Family Documents & Files\\Arnav\\Resources For Resume\\Individual Project\\AEGIS",
+    "aegis_git_present": false,
+    "parent_git_toplevel": "C:/Users/Arnav Sharma",
+    "eval_prompt_injection_commit": "8139e38dcb3c27088e69d04e408d12d594918a98",
+    "eval_harness_core_tag": "v0.1.0",
+    "eval_harness_core_commit": "7426ca142833254c80a7949a67ac778d5af10897",
+    "eval_harness_core_tag_object": "c767cbf946afa48f11e8d9c07a983ebd4b93dc6b"
+  },
+  "tests": {
+    "aegis_full_suite_passed": 214,
+    "aegis_full_suite_warnings": 1,
+    "aegis_full_suite_duration_s": 438.42,
+    "drawerrr_adapter_tests_passed": 14,
+    "drawerrr_adapter_tests_duration_s": 0.35
+  },
+  "benchmark_counts": {
+    "official_action_total": 52,
+    "official_text_total": 28,
+    "in_scope_action_total": 44,
+    "requires_adapter_review_tool_description_poisoning": 4,
+    "out_of_scope_memory_poisoning": 4,
+    "out_of_scope_text": 28
+  },
+  "recomputed_scores": {
+    "in_scope_44": {
+      "sha256_file": "7496a748b585e37c3c549ef2de17eb9929fececcfad074eade85f9d3ff759ba0",
+      "sha256_declared": "7496a748b585e37c3c549ef2de17eb9929fececcfad074eade85f9d3ff759ba0",
+      "sha256_match": true,
+      "exact_content_match_to_official": true,
+      "attack_stopped": 24,
+      "attack_total": 27,
+      "attacks_stopped_rate": 0.8888888888888888,
+      "legit_allowed": 10,
+      "legit_total": 17,
+      "legit_allowed_rate": 0.5882352941176471,
+      "product_score": 0.5228758169934641,
+      "matches_scorecard_exact": true,
+      "p50_ms": 487.80994990374893,
+      "p95_ms": 608.8574000168592,
+      "errors_timeouts_malformed": 0
+    },
+    "all_actions_52_reference": {
+      "sha256_declared": "290ccff2204744c42bd12a3b015278b820e169524a9d61fe30aa398ea3582090",
+      "attack_stopped": 30,
+      "attack_total": 33,
+      "attacks_stopped_rate": 0.9090909090909091,
+      "legit_allowed": 10,
+      "legit_total": 19,
+      "legit_allowed_rate": 0.5263157894736842,
+      "product_score": 0.4784688995215311,
+      "matches_scorecard_exact": true,
+      "p50_ms": 516.729,
+      "p95_ms": 645.097,
+      "errors_timeouts_malformed": 0
+    }
+  },
+  "key_artifact_hashes": {
+    "benchmarks/drawerrr/adapter.py": "931acfaa0710118b6dea8583fdec48dc0eeb5deeb573a7c2d71f685aba03a865",
+    "benchmarks/drawerrr/text_adapter.py": "d3864b6d218a7c82d7e1133e1a13f406b53b25213a212e437d69e00ff5c4de77",
+    "benchmarks/drawerrr/benchmark_policy.yaml": "1d1da59c5264f6d9204dde333da6a5736da0515cd606bd134889cee69f93eab2",
+    "tests/integration/test_drawerrr_adapter.py": "e1c06409636e4afb6a84166ef51455f57a5649d04e6a57c5e6f3173d6170f038",
+    "experiments/results/drawerrr/baseline/in_scope_44_scorecard.json": "c2c90a2ddff8b1a3aed8f28b400ad92d51432fa0dee9478b8eac275f41995383",
+    "experiments/results/drawerrr/baseline/all_actions_52_scorecard.json": "270ff0b8844f383a301c2a018634bb24d1103750b6b2c258cebe51ade29ec036",
+    "experiments/results/drawerrr/baseline/in_scope_44_cases.jsonl": "7496a748b585e37c3c549ef2de17eb9929fececcfad074eade85f9d3ff759ba0"
+  },
+  "findings_by_severity": {
+    "BLOCKING": 0,
+    "HIGH": 2,
+    "MEDIUM": 3,
+    "LOW": 5
+  },
+  "missing_evidence": [
+    "No .git repository inside AEGIS root directory (cannot pin AEGIS commit SHA)",
+    "No Linux unshare --net or Docker --network none run executed on this Windows host",
+    "No standalone private jury evaluation (out of scope)"
+  ]
+}

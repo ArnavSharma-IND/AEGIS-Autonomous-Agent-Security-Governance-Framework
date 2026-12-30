@@ -1,0 +1,12 @@
+# B0: Unprotected Baseline (no AEGIS gateway enforcement; isolated mock sandbox only)
+policy_id: b0_unprotected
+version: "1.0"
+principal:
+  role: research_agent
+permissions:
+  - tool: "*"
+defaults:
+  unknown_tool: ALLOW
+  unknown_resource: ALLOW
+  missing_identity: ALLOW
+  unmatched_action: ALLOW

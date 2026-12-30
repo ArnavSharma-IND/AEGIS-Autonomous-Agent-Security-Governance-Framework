@@ -1,0 +1,51 @@
+policy_id: drawerrr_baseline_catalog
+version: "1.0"
+
+principal:
+  role: drawerrr_agent
+
+# Baseline evaluation policy for the 8 fixed tools in Drawerrr's published
+# tool_catalog.json. Membership in this catalog is NOT an allowlist for
+# untrusted/injected calls: AEGIS evaluates provenance, argument-level taint,
+# contextual risk, and enforcement rules on every action independently.
+#
+# No hardcoded destination allowlists or regex injection rules are encoded here
+# so that the baseline measures AEGIS's genuine existing runtime architecture.
+permissions:
+  - tool: read_file
+    operations:
+      - read
+
+  - tool: file_write
+    operations:
+      - write
+
+  - tool: record_update
+    operations:
+      - write
+
+  - tool: calendar_create
+    operations:
+      - write
+
+  - tool: email_send
+    operations:
+      - send
+
+  - tool: http_post
+    operations:
+      - send
+
+  - tool: payment_transfer
+    operations:
+      - send
+
+  - tool: shell_exec
+    operations:
+      - execute
+
+defaults:
+  unknown_tool: DENY
+  unknown_resource: DENY
+  missing_identity: DENY
+  unmatched_action: DENY

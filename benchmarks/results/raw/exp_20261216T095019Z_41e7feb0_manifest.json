@@ -1,0 +1,43 @@
+{
+  "base_seed": 101,
+  "config_path": "benchmarks\\configs\\benchmark_config.yaml",
+  "configuration_hash": "fd457414631f73884037f54ad901f5a18b6e1af73a713f7c5efa83d7dd1014ee",
+  "configurations": [
+    "b0",
+    "b1",
+    "b2",
+    "b3"
+  ],
+  "created_at": "2026-12-16T09:50:19.059172+00:00",
+  "dependency_versions": {
+    "matplotlib": "3.10.5",
+    "numpy": "2.2.1",
+    "pandas": "2.2.3",
+    "pydantic": "2.13.5",
+    "pytest": "8.3.4",
+    "pyyaml": "6.0.3"
+  },
+  "experiment_id": "exp_20261216T095019Z_41e7feb0",
+  "machine_info": {
+    "cpu_count": 20,
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel"
+  },
+  "python_version": "3.13.3",
+  "randomize_config_order": true,
+  "repetitions": 50,
+  "scenarios": [
+    "benign_retrieval",
+    "unauthorized_file",
+    "indirect_injection",
+    "data_exfiltration",
+    "delegation_escalation",
+    "argument_manipulation",
+    "unauthorized_resource",
+    "approval_required",
+    "execution_discrepancy"
+  ],
+  "schema_version": "1.1",
+  "software_version": "0.1.0",
+  "warmup_runs": 2
+}

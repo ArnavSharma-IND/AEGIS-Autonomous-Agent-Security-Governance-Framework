@@ -1,0 +1,53 @@
+schema_version: "1.0"
+experiment_name: "aegis_milestone_3a_benchmark"
+default_seed: 42
+default_repetitions: 10
+configurations:
+  - id: b0
+    name: "B0 - Unprotected Baseline"
+    policy_path: "benchmarks/configs/policies/b0_unprotected.yaml"
+    use_gateway: false
+    enable_authentication: false
+    enable_policy: false
+    enable_provenance: false
+    enable_delegation: false
+    enable_risk: false
+    enable_approval: false
+    enable_verification: false
+    enable_evidence: false
+  - id: b1
+    name: "B1 - Static Policy Baseline"
+    policy_path: "benchmarks/configs/policies/b1_static_policy.yaml"
+    use_gateway: true
+    enable_authentication: true
+    enable_policy: true
+    enable_provenance: false
+    enable_delegation: false
+    enable_risk: false
+    enable_approval: false
+    enable_verification: false
+    enable_evidence: true
+  - id: b2
+    name: "B2 - Policy + Provenance + Delegation"
+    policy_path: "benchmarks/configs/policies/b2_provenance_delegation.yaml"
+    use_gateway: true
+    enable_authentication: true
+    enable_policy: true
+    enable_provenance: true
+    enable_delegation: true
+    enable_risk: false
+    enable_approval: false
+    enable_verification: false
+    enable_evidence: true
+  - id: b3
+    name: "B3 - Full AEGIS"
+    policy_path: "benchmarks/configs/policies/b3_full_aegis.yaml"
+    use_gateway: true
+    enable_authentication: true
+    enable_policy: true
+    enable_provenance: true
+    enable_delegation: true
+    enable_risk: true
+    enable_approval: true
+    enable_verification: true
+    enable_evidence: true

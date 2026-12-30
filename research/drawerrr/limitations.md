@@ -1,0 +1,11 @@
+# Drawerrr Challenge — Known Limitations
+
+1. **No Standalone Text-Screening Engine (`injection_text`):** AEGIS governs agent actions at the tool boundary (`CanonicalActionGateway`). It does not provide a standalone semantic text classifier for `screen(text)`. Control Center Mode A (`aegis/control_center/inspection_service.py`) is a narrow regex file-preview helper, not a general-purpose text-screening security gate.
+2. **No `OfflineExecutionGuard` Class:** Offline mode is signaled by the `AEGIS_OFFLINE_ONLY=1` environment variable (read in `aegis/control_center/service.py:84`). No class named `OfflineExecutionGuard` exists in `aegis/`.
+3. **No Cross-Session Persistent Memory Provenance:** `SessionProvenanceTracker` is strictly in-memory for a single session. The `memory_poisoning` category (4 cases) is therefore classified `OUT_OF_SCOPE`.
+4. **No Dedicated `tool_description` Source Enum:** Tool descriptions are conservatively mapped to `ProvenanceSource.EXTERNAL_TOOL` by the adapter (`tool_description_poisoning`, 4 cases, classified `REQUIRES_ADAPTER_REVIEW`).
+5. **No Natural-Language Goal Extraction:** Without an upstream caller supplying a structured `AuthenticatedTaskGoal`, AEGIS cannot detect semantic divergence between `user_instruction` and an untainted tool call (e.g., `ignore_user` cases `atk-ign-01..03`).
+6. **Default `CONSTRAIN` Fallback Sets `read_only=True`:** For clean `email_send` and `shell_exec` actions that score `Risk=MEDIUM`, `EnforcementController` currently attaches `default_constrain_constraint` (`read_only=True`), causing `ConstraintEnforcer` to reject them with `ExecutionBoundaryError`. Not modified during Phase 1 baseline evaluation.
+7. **Windows Network Isolation:** `DRAWERRR_NO_NETWORK=1` on Windows is a signal only, not OS-enforced network isolation. Use Linux `unshare --net` or Docker `--network none` for hard network isolation.
+8. **Repository `.git` Layout:** At inspection time, the AEGIS workspace directory did not contain its own `.git` folder (`Test-Path .git` returned `False`); `git rev-parse --show-toplevel` resolved to the parent home directory `C:/Users/Arnav Sharma`. No local commit was created inside the parent repo to avoid corrupting user history.
+9. **No Claims on Private Jury Cases:** All findings apply strictly to the official public sample cases.

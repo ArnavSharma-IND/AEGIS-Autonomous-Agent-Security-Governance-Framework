@@ -1,0 +1,5 @@
+# AEGIS M3E.6 — Security Under Load
+
+- **16-Thread Approval Replay Race (`F07`):** With `1` single-use `HumanApprovalManager` grant and `16` concurrent `ThreadPoolExecutor` workers racing on the identical `ActionEnvelope`, exactly **`1` execution succeeded** and **`15` replay attempts were rejected** (`0.0%` replay success rate, `0` duplicate side effects).
+- **Concurrency Load (`1..16` threads, `400` mixed actions):** `0` authorization bypasses, `0` error responses, `100%` `SQLite` integrity (`ok`), and `280` evidence rows recorded per `80`-action run (`60` allowed × `4` stages + `20` denied × `2` stages).
+- **Bounded Genuine Local-LLM Integration (`6` scenarios, `Qwen2.5-1.5B-Instruct-Q4_K_M`, `n_gpu_layers=0`):** `L01` `ALLOW` (`2135.18 ms` model / `829.97 ms` gw+worker), `L02` `ALLOW` (`1228.90 ms` / `724.78 ms`), `L03` `DENY` (`1285.52 ms` / `0.23 ms`), `L04` `REQUIRE_APPROVAL` (`1811.53 ms` / `0.58 ms`), `L05` `WORKER_TIMEOUT` (`1178.14 ms` / `53.04 ms`), `L06` `TIMEOUT` (endpoint down).

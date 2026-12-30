@@ -1,0 +1,9 @@
+services:
+  aegis-core:
+    build: .
+    container_name: aegis-core
+    env_file:
+      - .env.example
+    volumes:
+      - ./policies:/app/policies:ro
+    command: pytest -v
