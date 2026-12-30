@@ -42,6 +42,8 @@ class PersistentAuthorityState:
         self._authority = TrustedAuthorizationAuthority(signing_key=signing_key)
         self._issuer_ipc_token = issuer_ipc_token or secrets.token_hex(32)
         self._verifier_ipc_token = verifier_ipc_token or secrets.token_hex(32)
+        if hmac.compare_digest(self._issuer_ipc_token, self._verifier_ipc_token):
+            raise ValueError("issuer_ipc_token and verifier_ipc_token must be distinct")
         self._issuer_creds: dict[str, tuple[TrustedIssuerCredential, bool]] = {}
         self._lock = threading.Lock()
 
@@ -113,6 +115,14 @@ class PersistentAuthorityState:
 
         try:
             if op == "verify":
+                # Iteration 3: Strict IPC role separation — verify requires verifier IPC token.
+                if not is_verifier_tok:
+                    return {
+                        "ok": False,
+                        "error": "Operation 'verify' requires verifier IPC token",
+                        "policy_id": "system:authority_ipc",
+                        "denied": True,
+                    }
                 # Finding 1: Mandatory single-use consumption on normal verification.
                 if "consume_if_single_use" in req and req.get("consume_if_single_use") is not True:
                     return {

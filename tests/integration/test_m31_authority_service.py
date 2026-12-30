@@ -271,6 +271,21 @@ class TestM31OutOfProcessAuthority:
             # Invalid issuer credential on revoke is also rejected
             with pytest.raises(AuthorizationDeniedError, match="Invalid credential token"):
                 bad_issuer.revoke_context(ctx.context_id)
+
+            # Iteration 3: Issuer IPC token CANNOT invoke verify (strict role separation)
+            issuer_as_verifier = RemoteContextVerifier(
+                host, port, verifier_ipc_token=state.issuer_ipc_token
+            )
+            with pytest.raises(AuthorizationDeniedError, match="requires verifier IPC token"):
+                issuer_as_verifier.verify_context(ctx, principal_id="u1", session_id="s1")
+
+            # Identical issuer and verifier IPC tokens are rejected at init
+            with pytest.raises(ValueError, match="must be distinct"):
+                PersistentAuthorityState(
+                    db_path=tmp_path / "same_tok.db",
+                    issuer_ipc_token="same-token-value",
+                    verifier_ipc_token="same-token-value",
+                )
         finally:
             srv.stop()
 
