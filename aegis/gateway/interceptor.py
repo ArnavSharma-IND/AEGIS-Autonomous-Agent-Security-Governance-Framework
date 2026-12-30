@@ -24,6 +24,7 @@ from aegis.engines.enforcement.goal_guard import (
 from aegis.engines.enforcement.trusted_authority import (
     TrustedAuthorizationAuthority,
     TrustedAuthorizationContext,
+    TrustedContextVerifier,
 )
 from aegis.engines.evidence.recorder import EvidenceRecorder
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
@@ -55,7 +56,7 @@ class CanonicalActionGateway:
         enable_delegation: bool = True,
         enable_risk: bool = True,
         require_task_goal: bool = False,
-        authority: TrustedAuthorizationAuthority | None = None,
+        authority: TrustedAuthorizationAuthority | TrustedContextVerifier | None = None,
     ) -> None:
         self._policy = policy_evaluator
         self._dispatcher = dispatcher

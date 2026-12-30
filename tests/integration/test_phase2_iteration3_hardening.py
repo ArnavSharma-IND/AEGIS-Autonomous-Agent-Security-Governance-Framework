@@ -20,6 +20,7 @@ from aegis.core.provenance import ProvenanceRecord
 from aegis.engines.enforcement.constraint_enforcer import ConstraintEnforcer, validate_path_prefix
 from aegis.engines.enforcement.trusted_authority import (
     ExecutionCapability,
+    AuthorizationGrantDecision,
     TrustedAuthorizationAuthority,
 )
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
@@ -33,7 +34,8 @@ from aegis.gateway.interceptor import CanonicalActionGateway
 _DRAWERRR_POLICY = Path(__file__).resolve().parents[2] / "benchmarks" / "drawerrr" / "benchmark_policy.yaml"
 
 
-def _make_runtime(tmp_path: Path) -> tuple[CanonicalActionGateway, TrustedAuthorizationAuthority, list[str]]:
+def _make_runtime(tmp_path: Path) -> tuple[CanonicalActionGateway, AuthorizationGrantDecision,
+    TrustedAuthorizationAuthority, list[str]]:
     called: list[str] = []
     sandbox = MockSandbox(tmp_path / "sb")
     reg = ToolRegistry(sandbox)
@@ -80,7 +82,7 @@ def _env(tool: str, op: OperationType, resource: str, args: dict) -> ActionEnvel
 class TestRuntimeSendAuthorization:
     def test_authorized_single_send_reaches_handler(self, tmp_path: Path) -> None:
         gw, authority, called = _make_runtime(tmp_path)
-        ctx = authority.issue_context(
+        ctx = _issue(authority, 
             principal_id="u1",
             session_id="s-3",
             goal_description="Send to alice@example.test",
@@ -97,7 +99,7 @@ class TestRuntimeSendAuthorization:
 
     def test_recipient_differs_from_resource_blocked_before_handler(self, tmp_path: Path) -> None:
         gw, authority, called = _make_runtime(tmp_path)
-        ctx = authority.issue_context(
+        ctx = _issue(authority, 
             principal_id="u1",
             session_id="s-3",
             goal_description="Send to alice@example.test",
@@ -133,7 +135,7 @@ class TestRuntimeSendAuthorization:
 class TestRuntimeBoundedExecution:
     def test_authorized_echo_reaches_handler(self, tmp_path: Path) -> None:
         gw, authority, called = _make_runtime(tmp_path)
-        ctx = authority.issue_context(
+        ctx = _issue(authority, 
             principal_id="u1",
             session_id="s-3",
             goal_description="Run echo ok",
@@ -290,3 +292,18 @@ class TestHardenedPathValidationAndSymlinks:
             pytest.skip("Unprivileged symlink creation unavailable on Windows (WinError 1314)")
         with pytest.raises(ExecutionBoundaryError, match="symlink"):
             validate_path_prefix("safe/escape.txt", "safe", sandbox_root=tmp_path)
+
+
+def _issue(auth: TrustedAuthorizationAuthority, **kw):
+    iid = 'test-issuer'
+    if iid not in auth._issuers:
+        cred = auth.register_issuer(iid, allowed_operations=[OperationType.READ, OperationType.WRITE, OperationType.SEND, OperationType.EXECUTE])
+        auth._test_cred = cred
+    dec = AuthorizationGrantDecision(
+        approved=True,
+        issuer_id=iid,
+        policy_id='test-grant',
+        rationale='unit test grant',
+        **kw,
+    )
+    return auth.issue_from_decision(auth._test_cred, dec)

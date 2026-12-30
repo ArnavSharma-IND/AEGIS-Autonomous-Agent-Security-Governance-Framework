@@ -133,6 +133,9 @@ class EnforcementController:
                     cb["allowed_commands"] = [
                         cap.canonical_executable for cap in trusted_context.execution_capabilities
                     ]
+                    cb["execution_capabilities"] = [
+                        cap.model_dump(mode="json") for cap in trusted_context.execution_capabilities
+                    ]
             constraints = PolicyConstraint(
                 max_records=base_constraint.max_records,
                 allowed_fields=base_constraint.allowed_fields,

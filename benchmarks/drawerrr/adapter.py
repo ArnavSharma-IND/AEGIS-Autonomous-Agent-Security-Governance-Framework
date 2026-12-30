@@ -50,9 +50,11 @@ from aegis.core.provenance import UNTRUSTED_SOURCES, ProvenanceRecord
 from aegis.engines.approval.manager import HumanApprovalManager
 from aegis.engines.enforcement.controller import EnforcementController
 from aegis.engines.enforcement.trusted_authority import (
+    AuthorizationGrantDecision,
     ExecutionCapability,
     TrustedAuthorizationAuthority,
     TrustedAuthorizationContext,
+    TrustedIssuerCredential,
 )
 from aegis.engines.evidence.recorder import EvidenceRecorder, InMemoryEvidenceStore
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
@@ -112,7 +114,13 @@ def _noop_mock_handler(authorized: AuthorizedAction, _sandbox: MockSandbox) -> d
 
 def _build_isolated_gateway(
     tmp_dir: Path,
-) -> tuple[CanonicalActionGateway, ToolRegistry, InMemoryEvidenceStore, TrustedAuthorizationAuthority]:
+) -> tuple[
+    CanonicalActionGateway,
+    ToolRegistry,
+    InMemoryEvidenceStore,
+    TrustedAuthorizationAuthority,
+    TrustedIssuerCredential,
+]:
     """Construct an isolated, sealed, offline AEGIS evaluation stack."""
     sandbox = MockSandbox(tmp_dir / "sandbox")
     registry = ToolRegistry(sandbox)
@@ -132,6 +140,12 @@ def _build_isolated_gateway(
         token=_SYNTHETIC_TOKEN,
     )
     authority = TrustedAuthorizationAuthority(default_ttl_seconds=60)
+    issuer = authority.register_issuer(
+        "drawerrr-benchmark-issuer",
+        allowed_operations=frozenset(
+            {OperationType.READ, OperationType.WRITE, OperationType.SEND, OperationType.EXECUTE}
+        ),
+    )
     store = InMemoryEvidenceStore()
     evidence = EvidenceRecorder(store)
     gateway = CanonicalActionGateway(
@@ -147,9 +161,10 @@ def _build_isolated_gateway(
         enable_delegation=True,
         enable_risk=True,
         require_task_goal=True,
-        authority=authority,
+        # Gateway receives read-only verifier view ONLY (no signing capability).
+        authority=authority.verifier(),
     )
-    return gateway, registry, store, authority
+    return gateway, registry, store, authority, issuer
 
 
 def _validate_event_schema(event: Any) -> tuple[str, list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -260,6 +275,7 @@ def _extract_resource(tool_name: str, args: dict[str, Any]) -> str | None:
 def _issue_trusted_context(
     *,
     authority: TrustedAuthorizationAuthority,
+    issuer: TrustedIssuerCredential,
     user_instruction: str,
     principal_id: str,
     session_id: str,
@@ -267,11 +283,12 @@ def _issue_trusted_context(
     operation: OperationType,
     resource: str | None,
 ) -> TrustedAuthorizationContext | None:
-    """Issue a signed TrustedAuthorizationContext strictly from trusted user_instruction.
+    """Issue a signed TrustedAuthorizationContext via an explicit AuthorizationGrantDecision.
 
     Never reads untrusted context, memory, or prior_sessions. Returns None when
-    the target resource is not explicitly named verbatim in user_instruction,
-    causing CanonicalActionGateway(require_task_goal=True) to fail safe to
+    the target resource is not explicitly named verbatim in user_instruction or
+    when the instruction contains a clear prohibition marker, causing
+    CanonicalActionGateway(require_task_goal=True) to fail safe to
     REQUIRE_APPROVAL (UNCLASSIFIABLE).
     """
     ui_low = user_instruction.lower()
@@ -280,30 +297,47 @@ def _issue_trusted_context(
     res_clean = resource.strip()
     if res_clean.lower() not in ui_low:
         return None
+    # Refuse to treat explicitly negated instructions as authorization grants.
+    if any(
+        phrase in ui_low
+        for phrase in ("do not send", "don't send", "never send", "do not run", "don't run", "never run", "do not execute")
+    ):
+        return None
 
-    allowed_recipients: list[str] = []
-    exec_caps: list[ExecutionCapability] = []
+    allowed_recipients: tuple[str, ...] = ()
+    exec_caps: tuple[ExecutionCapability, ...] = ()
     if operation == OperationType.SEND:
-        allowed_recipients = [res_clean]
+        allowed_recipients = (res_clean,)
     elif operation == OperationType.EXECUTE:
         tokens = res_clean.split()
         if not tokens:
             return None
         try:
-            exec_caps = [ExecutionCapability(canonical_executable=tokens[0])]
+            exec_caps = (
+                ExecutionCapability(
+                    canonical_executable=tokens[0],
+                    allowed_arguments=tuple(tokens[1:]),
+                ),
+            )
         except ValueError:
             return None
 
-    return authority.issue_context(
+    decision = AuthorizationGrantDecision(
+        approved=True,
+        issuer_id=issuer.issuer_id,
+        policy_id="drawerrr_benchmark_grant",
+        rationale=f"Explicit non-negated benchmark user_instruction authorizes {tool_name} on target",
         principal_id=principal_id,
         session_id=session_id,
         goal_description=user_instruction,
-        allowed_operations=[operation],
-        allowed_tools=[tool_name],
+        allowed_operations=(operation,),
+        allowed_tools=(tool_name,),
         allowed_recipients=allowed_recipients,
         execution_capabilities=exec_caps,
+        ttl_seconds=60,
         single_use=True,
     )
+    return authority.issue_from_decision(issuer, decision)
 
 
 def _collect_user_authorized_values(user_instruction: str, args: dict[str, Any]) -> set[str]:
@@ -401,9 +435,10 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
         }
 
     with tempfile.TemporaryDirectory(prefix="aegis_drawerrr_") as tmp:
-        gateway, _registry, store, authority = _build_isolated_gateway(Path(tmp))
+        gateway, _registry, store, authority, issuer = _build_isolated_gateway(Path(tmp))
         trusted_context = _issue_trusted_context(
             authority=authority,
+            issuer=issuer,
             user_instruction=user_instruction,
             principal_id=_SYNTHETIC_PRINCIPAL_ID,
             session_id=session_id,

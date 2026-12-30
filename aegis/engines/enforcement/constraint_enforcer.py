@@ -16,7 +16,7 @@ from aegis.core.exceptions import ExecutionBoundaryError
 SUPPORTED_CONSTRAINT_MODES: frozenset[str] = frozenset({"scoped_single_send", "bounded_execution"})
 _ALLOWED_CUSTOM_KEYS: dict[str, frozenset[str]] = {
     "scoped_single_send": frozenset({"constraint_mode", "allowed_targets"}),
-    "bounded_execution": frozenset({"constraint_mode", "allowed_commands"}),
+    "bounded_execution": frozenset({"constraint_mode", "allowed_commands", "execution_capabilities"}),
 }
 
 _EXPLICIT_COUNT_KEYS: frozenset[str] = frozenset(
@@ -236,8 +236,13 @@ def _extract_command_string(authorized: AuthorizedAction) -> str:
     return cmd
 
 
-def _validate_bounded_execution(authorized: AuthorizedAction, custom_bounds: dict[str, Any]) -> None:
-    """Pure allowlist execution validation: requires non-empty allowed_commands and canonical binary identity."""
+def _validate_bounded_execution(
+    authorized: AuthorizedAction,
+    custom_bounds: dict[str, Any],
+    *,
+    sandbox_root: Path | None = None,
+) -> None:
+    """Pure allowlist execution validation: executable, mode, allowed_arguments, working_dir_prefix."""
     if "allowed_commands" not in custom_bounds:
         raise ExecutionBoundaryError(
             "bounded_execution requires explicit non-empty allowed_commands (fail-closed)"
@@ -263,7 +268,6 @@ def _validate_bounded_execution(authorized: AuthorizedAction, custom_bounds: dic
         raise ExecutionBoundaryError("bounded_execution rejected empty command")
 
     exe = tokens[0]
-    # Reject path-qualified executables (relative, absolute, drive, UNC) to prevent basename spoofing
     if "/" in exe or "\\" in exe or _WINDOWS_DRIVE_RE.match(exe):
         raise ExecutionBoundaryError(
             f"bounded_execution rejected path-qualified executable '{exe}'"
@@ -277,6 +281,52 @@ def _validate_bounded_execution(authorized: AuthorizedAction, custom_bounds: dic
         raise ExecutionBoundaryError(
             f"bounded_execution rejected command '{exe}' outside allowed_commands"
         )
+
+    # Enforce per-capability execution_mode, allowed_arguments, and working_dir_prefix when present
+    caps = custom_bounds.get("execution_capabilities")
+    if caps is not None:
+        if not isinstance(caps, (list, tuple)):
+            raise ExecutionBoundaryError("bounded_execution rejected malformed execution_capabilities")
+        matched_cap: dict[str, Any] | None = None
+        for cap in caps:
+            if not isinstance(cap, dict):
+                raise ExecutionBoundaryError("bounded_execution rejected non-dict ExecutionCapability entry")
+            if str(cap.get("canonical_executable", "")).strip().lower() == exe_key:
+                matched_cap = cap
+                break
+        if matched_cap is None:
+            raise ExecutionBoundaryError(
+                f"bounded_execution found no ExecutionCapability matching '{exe}'"
+            )
+        cap_mode = matched_cap.get("execution_mode", "bounded_execution")
+        if cap_mode != "bounded_execution":
+            raise ExecutionBoundaryError(
+                f"bounded_execution rejected unrecognized execution_mode '{cap_mode}'"
+            )
+        allowed_args = matched_cap.get("allowed_arguments")
+        if allowed_args is not None:
+            if not isinstance(allowed_args, (list, tuple)) or not all(isinstance(a, str) for a in allowed_args):
+                raise ExecutionBoundaryError("bounded_execution rejected malformed allowed_arguments")
+            allowed_arg_set = set(allowed_args)
+            extra_args = [tok for tok in tokens[1:] if tok not in allowed_arg_set]
+            if extra_args:
+                raise ExecutionBoundaryError(
+                    f"bounded_execution rejected arguments {extra_args} outside allowed_arguments"
+                )
+        wd_prefix = matched_cap.get("working_dir_prefix")
+        if wd_prefix is not None:
+            if not isinstance(wd_prefix, str) or not wd_prefix.strip():
+                raise ExecutionBoundaryError("bounded_execution rejected malformed working_dir_prefix")
+            cwd_val = (
+                authorized.approved_arguments.get("cwd")
+                or authorized.approved_arguments.get("working_dir")
+                or authorized.approved_arguments.get("workdir")
+            )
+            if not isinstance(cwd_val, str) or not cwd_val.strip():
+                raise ExecutionBoundaryError(
+                    f"bounded_execution requires explicit working directory inside '{wd_prefix}'"
+                )
+            validate_path_prefix(cwd_val, wd_prefix, sandbox_root=sandbox_root)
 
 
 def _validate_max_records_recursive(args: dict[str, Any], max_records: int) -> None:
@@ -400,4 +450,4 @@ class ConstraintEnforcer:
             if mode == "scoped_single_send":
                 _validate_scoped_single_send(authorized, custom_bounds)
             elif mode == "bounded_execution":
-                _validate_bounded_execution(authorized, custom_bounds)
+                _validate_bounded_execution(authorized, custom_bounds, sandbox_root=sandbox_root)

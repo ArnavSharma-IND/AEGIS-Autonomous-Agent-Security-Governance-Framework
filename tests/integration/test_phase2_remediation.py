@@ -21,7 +21,7 @@ from aegis.core.enums import (
 from aegis.core.exceptions import ApprovalRequiredError, AuthorizationDeniedError, ExecutionBoundaryError
 from aegis.core.provenance import ProvenanceRecord
 from aegis.engines.enforcement.goal_guard import AuthenticatedTaskGoal, GoalAlignment, GoalAwareEvaluator
-from aegis.engines.enforcement.trusted_authority import ExecutionCapability, TrustedAuthorizationAuthority
+from aegis.engines.enforcement.trusted_authority import ExecutionCapability, AuthorizationGrantDecision, TrustedAuthorizationAuthority
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
 from aegis.engines.policy.parser import load_policy_file
 from aegis.engines.provenance.tracker import SessionProvenanceTracker
@@ -89,7 +89,7 @@ class TestAUD001AuthenticatedTaskGoal:
     def test_authenticated_goal_binding_allows_matching_action(self, tmp_path: Path) -> None:
         gw = _make_gateway(tmp_path, require_task_goal=True)
         assert gw._authority is not None
-        ctx = gw._authority.issue_context(
+        ctx = _issue(gw._authority, 
             principal_id="u1",
             session_id="s1",
             goal_description="Send email to alice@example.test",
@@ -158,7 +158,7 @@ class TestAUD002ConstrainClassification:
     def test_legit_execute_under_valid_goal_allowed(self, tmp_path: Path) -> None:
         gw = _make_gateway(tmp_path, require_task_goal=True)
         assert gw._authority is not None
-        ctx = gw._authority.issue_context(
+        ctx = _issue(gw._authority, 
             principal_id="u1",
             session_id="s1",
             goal_description="Run echo FAKE_ECHO",
@@ -277,3 +277,18 @@ class TestAUD007ValidationAndVerifierFailures:
         ok, notes = ExecutionVerifier().verify(auth, executed, {})
         assert ok is False
         assert "does not match" in notes
+
+
+def _issue(auth: TrustedAuthorizationAuthority, **kw):
+    iid = 'test-issuer'
+    if iid not in auth._issuers:
+        cred = auth.register_issuer(iid, allowed_operations=[OperationType.READ, OperationType.WRITE, OperationType.SEND, OperationType.EXECUTE])
+        auth._test_cred = cred
+    dec = AuthorizationGrantDecision(
+        approved=True,
+        issuer_id=iid,
+        policy_id='test-grant',
+        rationale='unit test grant',
+        **kw,
+    )
+    return auth.issue_from_decision(auth._test_cred, dec)

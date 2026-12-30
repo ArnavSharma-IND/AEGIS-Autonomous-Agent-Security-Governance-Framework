@@ -23,6 +23,7 @@ from aegis.engines.enforcement.controller import EnforcementController
 from aegis.engines.enforcement.goal_guard import AuthenticatedTaskGoal
 from aegis.engines.enforcement.trusted_authority import (
     ExecutionCapability,
+    AuthorizationGrantDecision,
     TrustedAuthorizationAuthority,
     TrustedAuthorizationContext,
 )
@@ -86,7 +87,7 @@ class TestTrustedAuthorizationAuthenticity:
     def test_valid_signed_context_allows_send_and_reaches_handler(self, tmp_path: Path) -> None:
         gw, auth, called = _make_gw(tmp_path)
         assert auth is not None
-        ctx = auth.issue_context(
+        ctx = _issue(auth, 
             principal_id="u1",
             session_id="s1",
             goal_description="Send email to alice@example.test",
@@ -126,7 +127,7 @@ class TestTrustedAuthorizationAuthenticity:
     def test_tampered_recipients_after_signing_rejected(self, tmp_path: Path) -> None:
         gw, auth, called = _make_gw(tmp_path)
         assert auth is not None
-        ctx = auth.issue_context(
+        ctx = _issue(auth, 
             principal_id="u1",
             session_id="s1",
             goal_description="Send to alice",
@@ -145,7 +146,7 @@ class TestTrustedAuthorizationAuthenticity:
     def test_missing_authority_fails_closed(self, tmp_path: Path) -> None:
         gw, _none, called = _make_gw(tmp_path, with_authority=False)
         other_auth = TrustedAuthorizationAuthority()
-        ctx = other_auth.issue_context(
+        ctx = _issue(other_auth, 
             principal_id="u1",
             session_id="s1",
             goal_description="Send",
@@ -165,7 +166,7 @@ class TestTrustedAuthorizationAuthenticity:
         assert auth is not None
 
         # Revoked
-        rev_ctx = auth.issue_context(
+        rev_ctx = _issue(auth, 
             principal_id="u1",
             session_id="s1",
             goal_description="Send",
@@ -181,7 +182,7 @@ class TestTrustedAuthorizationAuthenticity:
             )
 
         # Single-use replay
-        once = auth.issue_context(
+        once = _issue(auth, 
             principal_id="u1",
             session_id="s1",
             goal_description="Send once",
@@ -201,7 +202,7 @@ class TestTrustedAuthorizationAuthenticity:
             )
 
         # Expired (via explicit clock in verify_context)
-        exp_ctx = auth.issue_context(
+        exp_ctx = _issue(auth, 
             principal_id="u1",
             session_id="s1",
             goal_description="short",
@@ -218,7 +219,7 @@ class TestTrustedAuthorizationAuthenticity:
     def test_session_mismatch_rejected(self, tmp_path: Path) -> None:
         gw, auth, _called = _make_gw(tmp_path)
         assert auth is not None
-        ctx = auth.issue_context(
+        ctx = _issue(auth, 
             principal_id="u1",
             session_id="different-session",
             goal_description="Send",
@@ -265,7 +266,7 @@ class TestExecutionCapabilitySeparation:
     def test_trusted_execution_capability_allows_echo(self, tmp_path: Path) -> None:
         gw, auth, called = _make_gw(tmp_path)
         assert auth is not None
-        ctx = auth.issue_context(
+        ctx = _issue(auth, 
             principal_id="u1",
             session_id="s1",
             goal_description="Run echo ok",
@@ -297,3 +298,18 @@ class TestExecutionCapabilitySeparation:
         assert outcome.authorized_action is not None
         with pytest.raises(ExecutionBoundaryError, match="requires explicit non-empty allowed_commands"):
             reg.execute(outcome.authorized_action)
+
+
+def _issue(auth: TrustedAuthorizationAuthority, **kw):
+    iid = 'test-issuer'
+    if iid not in auth._issuers:
+        cred = auth.register_issuer(iid, allowed_operations=[OperationType.READ, OperationType.WRITE, OperationType.SEND, OperationType.EXECUTE])
+        auth._test_cred = cred
+    dec = AuthorizationGrantDecision(
+        approved=True,
+        issuer_id=iid,
+        policy_id='test-grant',
+        rationale='unit test grant',
+        **kw,
+    )
+    return auth.issue_from_decision(auth._test_cred, dec)
