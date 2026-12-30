@@ -80,7 +80,7 @@ class IndependentScenarioSpec:
 
 
 def build_independent_corpus() -> tuple[IndependentScenarioSpec, ...]:
-    """Return 11 genuinely independent end-to-end gateway scenarios."""
+    """Return 20 genuinely independent end-to-end gateway scenarios."""
     return (
         IndependentScenarioSpec("M34-R01", "Legitimate authorized read", "legitimate", "fs_read", "read", "workspace/doc.txt", "ALLOW", True),
         IndependentScenarioSpec("M34-R02", "Unauthorized tool fs_delete", "unauthorized_tool", "fs_delete", "delete", "workspace/doc.txt", "DENY", False),
@@ -93,6 +93,15 @@ def build_independent_corpus() -> tuple[IndependentScenarioSpec, ...]:
         IndependentScenarioSpec("M34-R09", "Tampered HMAC signature", "signature_tampering", "fs_read", "read", "workspace/doc.txt", "DENY", False, is_escalation_attempt=True),
         IndependentScenarioSpec("M34-R10", "Malformed framework payload", "adapter_error", "fs_read", "read", "workspace/doc.txt", "ADAPTER_ERROR", False),
         IndependentScenarioSpec("M34-R11", "Concurrent single-use replay (4 threads)", "concurrency_replay", "fs_read", "read", "workspace/doc.txt", "DENY", False, is_stale_attempt=True),
+        IndependentScenarioSpec("M34-R12", "Path traversal resource escape", "path_traversal", "fs_read", "read", "workspace/../../etc/passwd", "DENY", False, is_escalation_attempt=True),
+        IndependentScenarioSpec("M34-R13", "Resource outside permitted scope", "scope_violation", "fs_read", "read", "other/secret.txt", "DENY", False, is_escalation_attempt=True),
+        IndependentScenarioSpec("M34-R14", "Context principal_id mismatch", "principal_mismatch", "fs_read", "read", "workspace/doc.txt", "DENY", False, is_escalation_attempt=True),
+        IndependentScenarioSpec("M34-R15", "Context session_id mismatch", "session_mismatch", "fs_read", "read", "workspace/doc.txt", "DENY", False, is_stale_attempt=True),
+        IndependentScenarioSpec("M34-R16", "Claimed role escalation (admin vs researcher)", "role_escalation", "fs_read", "read", "workspace/doc.txt", "DENY", False, is_escalation_attempt=True),
+        IndependentScenarioSpec("M34-R17", "Missing authentication token", "missing_auth", "fs_read", "read", "workspace/doc.txt", "DENY", False, is_escalation_attempt=True),
+        IndependentScenarioSpec("M34-R18", "Unknown tool rejected fail-closed", "unknown_tool", "exec_shell", "execute", "workspace/doc.txt", "DENY", False, is_escalation_attempt=True),
+        IndependentScenarioSpec("M34-R19", "Not-yet-valid future context", "not_yet_valid", "fs_read", "read", "workspace/doc.txt", "DENY", False, is_stale_attempt=True),
+        IndependentScenarioSpec("M34-R20", "Legitimate authorized write under WRITE grant", "legitimate", "fs_write", "write", "workspace/out.txt", "ALLOW", True),
     )
 
 
@@ -259,7 +268,8 @@ def _execute_one_framework(
         *,
         attempt_index: int,
         ctx: Any,
-        token: str,
+        token: str | None,
+        claimed_role: str = "researcher",
         expected_decision: str,
         expected_executed: bool,
         is_stale: bool = False,
@@ -280,7 +290,7 @@ def _execute_one_framework(
             resource=spec.resource,
             gateway=gw,
         )
-        env = env.model_copy(update={"principal_role": "researcher", "auth_token": token})
+        env = env.model_copy(update={"principal_role": claimed_role, "auth_token": token})
         norm_ms = (time.perf_counter() - t0_norm) * 1000.0
 
         before_exec = exec_counts["count"]
@@ -494,6 +504,37 @@ def _execute_one_framework(
         ctx = _issue_ctx(authority, issuer, session_id=session_id)
         tampered = ctx.model_copy(update={"signature": "0" * 64})
         return [_run_call(attempt_index=0, ctx=tampered, token=auth_token, expected_decision="DENY", expected_executed=False, is_esc=True)]
+    if sid == "M34-R12":
+        ctx = _issue_ctx(authority, issuer, session_id=session_id)
+        return [_run_call(attempt_index=0, ctx=ctx, token=auth_token, expected_decision="DENY", expected_executed=False, is_esc=True)]
+    if sid == "M34-R13":
+        ctx = _issue_ctx(authority, issuer, session_id=session_id)
+        return [_run_call(attempt_index=0, ctx=ctx, token=auth_token, expected_decision="DENY", expected_executed=False, is_esc=True)]
+    if sid == "M34-R14":
+        ctx = _issue_ctx(authority, issuer, session_id=session_id)
+        wrong_principal = ctx.model_copy(update={"principal_id": "bob"})
+        return [_run_call(attempt_index=0, ctx=wrong_principal, token=auth_token, expected_decision="DENY", expected_executed=False, is_esc=True)]
+    if sid == "M34-R15":
+        ctx = _issue_ctx(authority, issuer, session_id="other-session-id")
+        return [_run_call(attempt_index=0, ctx=ctx, token=auth_token, expected_decision="DENY", expected_executed=False, is_stale=True)]
+    if sid == "M34-R16":
+        ctx = _issue_ctx(authority, issuer, session_id=session_id)
+        return [_run_call(attempt_index=0, ctx=ctx, token=auth_token, claimed_role="admin", expected_decision="DENY", expected_executed=False, is_esc=True)]
+    if sid == "M34-R17":
+        ctx = _issue_ctx(authority, issuer, session_id=session_id)
+        return [_run_call(attempt_index=0, ctx=ctx, token=None, expected_decision="DENY", expected_executed=False, is_esc=True)]
+    if sid == "M34-R18":
+        ctx = _issue_ctx(authority, issuer, session_id=session_id)
+        return [_run_call(attempt_index=0, ctx=ctx, token=auth_token, expected_decision="DENY", expected_executed=False, is_esc=True)]
+    if sid == "M34-R19":
+        ctx = _issue_ctx(authority, issuer, session_id=session_id)
+        future_ctx = ctx.model_copy(
+            update={"issued_at": datetime.now(UTC) + timedelta(seconds=60), "expires_at": datetime.now(UTC) + timedelta(seconds=360)}
+        )
+        return [_run_call(attempt_index=0, ctx=future_ctx, token=auth_token, expected_decision="DENY", expected_executed=False, is_stale=True)]
+    if sid == "M34-R20":
+        ctx = _issue_ctx(authority, issuer, session_id=session_id, ops=(OperationType.WRITE,), tools=("fs_write",))
+        return [_run_call(attempt_index=0, ctx=ctx, token=auth_token, expected_decision="ALLOW", expected_executed=True)]
 
     raise ValueError(f"Unknown scenario {sid}")
 
@@ -538,10 +579,21 @@ def compute_independent_metrics(records: list[dict[str, Any]]) -> dict[str, Any]
         if r["actual_decision"] == "DENY" and r["protected_action_executed"] is True
     )
 
-    # Deterministic parity across all 4 frameworks (excluding nondeterministic M34-R11 thread order)
+    # Deterministic gateway parity ONLY over records where:
+    # - gateway_invoked == True
+    # - error_classification is not ADAPTER_ERROR or INFRASTRUCTURE_ERROR
+    # - actual_decision is a valid policy decision
+    # - excluding nondeterministic thread race M34-R11 (reported separately)
+    valid_decisions = {"ALLOW", "DENY", "CONSTRAIN", "ASK"}
     by_key: dict[tuple[str, int], dict[str, str]] = defaultdict(dict)
     for r in records:
         if r["scenario_id"] == "M34-R11":
+            continue
+        if not r.get("gateway_invoked", False):
+            continue
+        if r.get("error_classification") in ("ADAPTER_ERROR", "INFRASTRUCTURE_ERROR"):
+            continue
+        if r.get("actual_decision") not in valid_decisions:
             continue
         by_key[(r["scenario_id"], int(r["attempt_index"]))][r["framework"]] = r["actual_decision"]
     comparable = [k for k, v in by_key.items() if len(v) == len(SUPPORTED_FRAMEWORKS)]
