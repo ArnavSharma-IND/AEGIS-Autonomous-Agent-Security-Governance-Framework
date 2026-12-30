@@ -56,6 +56,14 @@ def test_m34_independent_four_framework_gateway_execution(tmp_path: Path) -> Non
     r01_execs = [r["protected_action_executed"] for r in rows if r["scenario_id"] == "M34-R01"]
     assert r01_execs == [True, True, True, True]
 
+    # Distinguish signature tampering (R09) from valid-signature temporal denials (R03, R19)
+    for r in rows:
+        if r["scenario_id"] == "M34-R09":
+            assert "signature" in r["reason"].lower()
+        elif r["scenario_id"] in ("M34-R03", "M34-R19"):
+            assert "expired or not yet valid" in r["reason"].lower()
+            assert "signature" not in r["reason"].lower()
+
     recomputed = recompute_independent_metrics_from_jsonl(run_dir / "episodes.jsonl")
     stored = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert recomputed == stored

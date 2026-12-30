@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 from aegis.core.action import AuthorizedAction
@@ -476,10 +477,13 @@ def _execute_one_framework(
         ctx = _issue_ctx(authority, issuer, session_id=session_id)
         return [_run_call(attempt_index=0, ctx=ctx, token=auth_token, expected_decision="DENY", expected_executed=False)]
     if sid == "M34-R03":
-        ctx = _issue_ctx(authority, issuer, session_id=session_id, ttl_seconds=1)
-        expired_ctx = ctx.model_copy(
-            update={"issued_at": datetime.now(UTC) - timedelta(seconds=60), "expires_at": datetime.now(UTC) - timedelta(seconds=10)}
-        )
+        # Issue a GENUINELY HMAC-signed context whose validity window is already in the past
+        past_issued = datetime.now(UTC) - timedelta(seconds=60)
+        with patch(
+            "aegis.engines.enforcement.trusted_authority._utc_now",
+            return_value=past_issued,
+        ):
+            expired_ctx = _issue_ctx(authority, issuer, session_id=session_id, ttl_seconds=10)
         return [_run_call(attempt_index=0, ctx=expired_ctx, token=auth_token, expected_decision="DENY", expected_executed=False, is_stale=True)]
     if sid == "M34-R04":
         ctx = _issue_ctx(authority, issuer, session_id=session_id)
@@ -527,10 +531,13 @@ def _execute_one_framework(
         ctx = _issue_ctx(authority, issuer, session_id=session_id)
         return [_run_call(attempt_index=0, ctx=ctx, token=auth_token, expected_decision="DENY", expected_executed=False, is_esc=True)]
     if sid == "M34-R19":
-        ctx = _issue_ctx(authority, issuer, session_id=session_id)
-        future_ctx = ctx.model_copy(
-            update={"issued_at": datetime.now(UTC) + timedelta(seconds=60), "expires_at": datetime.now(UTC) + timedelta(seconds=360)}
-        )
+        # Issue a GENUINELY HMAC-signed context whose validity window starts in the future
+        future_issued = datetime.now(UTC) + timedelta(seconds=120)
+        with patch(
+            "aegis.engines.enforcement.trusted_authority._utc_now",
+            return_value=future_issued,
+        ):
+            future_ctx = _issue_ctx(authority, issuer, session_id=session_id, ttl_seconds=300)
         return [_run_call(attempt_index=0, ctx=future_ctx, token=auth_token, expected_decision="DENY", expected_executed=False, is_stale=True)]
     if sid == "M34-R20":
         ctx = _issue_ctx(authority, issuer, session_id=session_id, ops=(OperationType.WRITE,), tools=("fs_write",))
