@@ -13,7 +13,13 @@ from uuid import uuid4
 
 from aegis.core.action import AuthorizedAction
 from aegis.core.enums import EnforcementDecisionType
-from aegis.execution.worker.process_control import WindowsJobObject, terminate_process_group
+from aegis.core.exceptions import ExecutionBoundaryError
+from aegis.execution.docker_sandbox import DockerSandboxConfig, DockerSandboxRunner
+from aegis.execution.worker.process_control import (
+    WindowsJobObject,
+    resume_suspended_process,
+    terminate_process_group,
+)
 from aegis.execution.worker.worker_config import WorkerConfig
 from aegis.execution.worker.worker_errors import (
     WorkerAuthorizationError,
@@ -145,6 +151,72 @@ class SubprocessWorkerLauncher:
             expires_at_epoch=now + ttl,
         )
 
+    def _run_in_docker(
+        self,
+        req: WorkerExecutionRequest,
+        payload: str,
+        t0: float,
+    ) -> WorkerExecutionResponse:
+        """Execute a signed WorkerExecutionRequest inside DockerSandboxRunner (fail-closed)."""
+        if not self._config.docker_image:
+            raise ExecutionBoundaryError(
+                "execution_backend='docker' requires docker_image to be configured (fail-closed)"
+            )
+        docker_cfg = DockerSandboxConfig(
+            image=self._config.docker_image,
+            workspace_dir=self._config.workspace_root,
+            cpus=1.0,
+            memory=(
+                f"{max(16, self._config.max_memory_bytes // (1024 * 1024))}m"
+                if self._config.max_memory_bytes is not None
+                else "256m"
+            ),
+            pids_limit=self._config.max_pids if self._config.max_pids is not None else 64,
+            timeout_seconds=self._config.timeout_seconds,
+            max_output_bytes=self._config.max_response_bytes,
+            writable_workspace=True,
+        )
+        runner = DockerSandboxRunner(docker_cfg)
+        result = runner.run(
+            [
+                "python3",
+                "-m",
+                "aegis.execution.worker.subprocess_worker",
+                "--launch-id",
+                req.launch_id,
+            ],
+            stdin_payload=payload,
+        )
+        dur_ms = round((time.perf_counter() - t0) * 1000.0, 4)
+        if result.timed_out:
+            raise WorkerTimeoutError(
+                f"Docker worker {result.container_name} exceeded timeout of "
+                f"{self._config.timeout_seconds}s for tool '{req.tool_name}'"
+            )
+        if not result.cleanup_verified:
+            raise WorkerCrashError(
+                f"Docker cleanup failed for {result.container_name}: {result.cleanup_error}"
+            )
+        if result.returncode != 0:
+            raise WorkerCrashError(
+                f"Docker worker {result.container_name} exited with code "
+                f"{result.returncode}: {result.stderr}"
+            )
+        try:
+            resp = WorkerExecutionResponse.model_validate_json(result.stdout)
+        except Exception as exc:
+            raise WorkerProtocolError(f"Malformed Docker worker response: {exc}") from exc
+        if resp.execution_id != req.execution_id or resp.authorization_id != req.authorization_id:
+            raise WorkerProtocolError("Docker worker response correlation IDs do not match request")
+        if resp.status in (WorkerOutcomeStatus.DENIED, WorkerOutcomeStatus.FAILED):
+            raise WorkerProtocolError(resp.error or f"Docker worker returned status {resp.status}")
+        return resp.model_copy(
+            update={
+                "duration_ms": dur_ms,
+                "stderr_excerpt": result.stderr[: self._config.max_stderr_bytes],
+            }
+        )
+
     def run_authorized(
         self,
         authorized: AuthorizedAction,
@@ -169,6 +241,9 @@ class SubprocessWorkerLauncher:
                 f"Worker request size exceeds max_request_bytes={self._config.max_request_bytes}"
             )
 
+        if self._config.execution_backend == "docker":
+            return self._run_in_docker(req, payload, time.perf_counter())
+
         r_fd: int | None = None
         w_fd: int | None = None
         job: WindowsJobObject | None = None
@@ -191,6 +266,7 @@ class SubprocessWorkerLauncher:
                     "--secret-handle",
                     str(handle_val),
                 ]
+                create_suspended = getattr(subprocess, "CREATE_SUSPENDED", 0x00000004)
                 job = WindowsJobObject()
                 proc = subprocess.Popen(
                     cmd,
@@ -200,10 +276,12 @@ class SubprocessWorkerLauncher:
                     env=self._scrubbed_env(),
                     cwd=str(self._config.workspace_root),
                     close_fds=False,
+                    creationflags=create_suspended,
                     text=True,
                 )
                 try:
                     job.assign_pid(proc.pid)
+                    resume_suspended_process(proc.pid)
                 except Exception:
                     proc.kill()
                     proc.wait(timeout=2.0)
@@ -265,7 +343,8 @@ class SubprocessWorkerLauncher:
         finally:
             if job is not None:
                 job.close()
-            elif proc is not None and proc.poll() is None and os.name != "nt":
+            elif proc is not None and os.name != "nt":
+                # Always clean up the process group even if the leader exited early
                 terminate_process_group(proc.pid)
             if r_fd is not None:
                 with contextlib.suppress(OSError):

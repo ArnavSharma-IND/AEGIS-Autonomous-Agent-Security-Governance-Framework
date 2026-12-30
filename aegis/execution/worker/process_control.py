@@ -1,10 +1,13 @@
 """Cross-platform process-tree containment for SubprocessToolWorker.
 
-- Windows: Native Job Object via ``ctypes`` with ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``.
-  Closing the Job Object handle instructs the Windows kernel to terminate the
-  worker and all descendant processes assigned to the job.
-- POSIX: Process-group termination (``SIGTERM`` -> grace period -> ``SIGKILL``).
-  Note: process groups alone do not prevent a descendant that deliberately calls
+- Windows: Native Job Object via ``ctypes`` with explicit ``argtypes``/``restype`` and
+  ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``. Workers are launched with ``CREATE_SUSPENDED``,
+  assigned to the Job Object while the primary thread is still suspended, and only then
+  resumed via ``ResumeThread`` so zero worker code runs unmanaged.
+- POSIX: Process-group termination (``SIGTERM`` -> grace period -> ``SIGKILL``) polling
+  ``os.killpg(pgid, 0)`` rather than only the leader PID so surviving descendants are
+  detected even after the leader exits.
+  Limitation: process groups alone do not prevent a descendant that deliberately calls
   ``setsid()`` from escaping; stronger containment requires cgroups/containers.
 """
 
@@ -20,6 +23,11 @@ from aegis.core.exceptions import ExecutionBoundaryError
 
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+_PROCESS_SET_QUOTA = 0x0100
+_PROCESS_TERMINATE = 0x0001
+_THREAD_SUSPEND_RESUME = 0x0002
+_TH32CS_SNAPTHREAD = 0x00000004
+_INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
 
 class _IO_COUNTERS(ctypes.Structure):
@@ -58,30 +66,135 @@ class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
     ]
 
 
+class _THREADENTRY32(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("cntUsage", ctypes.c_uint32),
+        ("th32ThreadID", ctypes.c_uint32),
+        ("th32OwnerProcessID", ctypes.c_uint32),
+        ("tpBasePri", ctypes.c_int32),
+        ("tpDeltaPri", ctypes.c_int32),
+        ("dwFlags", ctypes.c_uint32),
+    ]
+
+
+def _configure_kernel32() -> Any:
+    """Bind explicit ctypes argtypes/restype for all Win32 Job Object and thread APIs."""
+    kernel32: Any = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+
+    kernel32.SetInformationJobObject.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+    ]
+    kernel32.SetInformationJobObject.restype = ctypes.c_int
+
+    kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.AssignProcessToJobObject.restype = ctypes.c_int
+
+    kernel32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    kernel32.TerminateJobObject.restype = ctypes.c_int
+
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+
+    kernel32.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+
+    kernel32.Thread32First.argtypes = [ctypes.c_void_p, ctypes.POINTER(_THREADENTRY32)]
+    kernel32.Thread32First.restype = ctypes.c_int
+
+    kernel32.Thread32Next.argtypes = [ctypes.c_void_p, ctypes.POINTER(_THREADENTRY32)]
+    kernel32.Thread32Next.restype = ctypes.c_int
+
+    kernel32.OpenThread.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.OpenThread.restype = ctypes.c_void_p
+
+    kernel32.ResumeThread.argtypes = [ctypes.c_void_p]
+    kernel32.ResumeThread.restype = ctypes.c_uint32
+
+    return kernel32
+
+
+def resume_suspended_process(pid: int) -> None:
+    """Resume all threads belonging to a newly created CREATE_SUSPENDED Windows process."""
+    if os.name != "nt":
+        raise ExecutionBoundaryError("resume_suspended_process is only supported on Windows")
+    kernel32 = _configure_kernel32()
+    snap = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
+    if not snap or snap == _INVALID_HANDLE_VALUE:
+        err = ctypes.get_last_error()
+        raise ExecutionBoundaryError(
+            f"CreateToolhelp32Snapshot failed with WinError {err} (fail-closed)"
+        )
+    resumed = 0
+    try:
+        entry = _THREADENTRY32()
+        entry.dwSize = ctypes.sizeof(_THREADENTRY32)
+        ok = kernel32.Thread32First(ctypes.c_void_p(snap), ctypes.byref(entry))
+        while ok:
+            if entry.th32OwnerProcessID == int(pid):
+                th = kernel32.OpenThread(_THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID)
+                if not th:
+                    err = ctypes.get_last_error()
+                    raise ExecutionBoundaryError(
+                        f"OpenThread({entry.th32ThreadID}) failed with WinError {err}"
+                    )
+                try:
+                    prev = kernel32.ResumeThread(ctypes.c_void_p(th))
+                    if prev == 0xFFFFFFFF:
+                        err = ctypes.get_last_error()
+                        raise ExecutionBoundaryError(
+                            f"ResumeThread({entry.th32ThreadID}) failed with WinError {err}"
+                        )
+                    resumed += 1
+                finally:
+                    kernel32.CloseHandle(ctypes.c_void_p(th))
+            ok = kernel32.Thread32Next(ctypes.c_void_p(snap), ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(snap))
+    if resumed == 0:
+        raise ExecutionBoundaryError(
+            f"No threads found to resume for suspended process PID {pid} (fail-closed)"
+        )
+
+
 class WindowsJobObject:
     """Native Windows Job Object configured with ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``."""
 
     def __init__(self) -> None:
         if os.name != "nt":
             raise ExecutionBoundaryError("WindowsJobObject is only supported on Windows")
-        kernel32: Any = ctypes.windll.kernel32
-        self._kernel32 = kernel32
-        handle = kernel32.CreateJobObjectW(None, None)
+        self._kernel32 = _configure_kernel32()
+        handle = self._kernel32.CreateJobObjectW(None, None)
         if not handle:
-            raise ExecutionBoundaryError("CreateJobObjectW failed (fail-closed)")
+            err = ctypes.get_last_error()
+            raise ExecutionBoundaryError(
+                f"CreateJobObjectW failed with WinError {err} (fail-closed)"
+            )
         self._handle: int | None = int(handle)
 
         info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
         info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        ok = kernel32.SetInformationJobObject(
+        ok = self._kernel32.SetInformationJobObject(
             ctypes.c_void_p(self._handle),
             _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
             ctypes.byref(info),
             ctypes.sizeof(info),
         )
         if not ok:
+            err = ctypes.get_last_error()
             self.close()
-            raise ExecutionBoundaryError("SetInformationJobObject failed (fail-closed)")
+            raise ExecutionBoundaryError(
+                f"SetInformationJobObject failed with WinError {err} (fail-closed)"
+            )
 
     @property
     def active(self) -> bool:
@@ -96,7 +209,7 @@ class WindowsJobObject:
             ctypes.c_void_p(int(proc_handle)),
         )
         if not ok:
-            err = int(self._kernel32.GetLastError())
+            err = ctypes.get_last_error()
             raise ExecutionBoundaryError(
                 f"AssignProcessToJobObject failed with WinError {err} (fail-closed)"
             )
@@ -105,10 +218,13 @@ class WindowsJobObject:
         """Open a process by PID with minimal job-assignment rights and assign it."""
         if self._handle is None:
             raise ExecutionBoundaryError("Cannot assign process to closed Job Object")
-        # PROCESS_SET_QUOTA (0x0100) | PROCESS_TERMINATE (0x0001)
-        proc_handle = self._kernel32.OpenProcess(0x0101, False, int(pid))
+        proc_handle = self._kernel32.OpenProcess(
+            _PROCESS_SET_QUOTA | _PROCESS_TERMINATE,
+            0,
+            int(pid),
+        )
         if not proc_handle:
-            err = int(self._kernel32.GetLastError())
+            err = ctypes.get_last_error()
             raise ExecutionBoundaryError(
                 f"OpenProcess({pid}) failed with WinError {err} (fail-closed)"
             )
@@ -135,26 +251,42 @@ class WindowsJobObject:
         self.close()
 
 
-def terminate_process_group(pid: int, *, grace_seconds: float = 0.5) -> None:
-    """Terminate a POSIX process group with SIGTERM followed by SIGKILL."""
+def terminate_process_group(pgid: int, *, grace_seconds: float = 0.5) -> bool:
+    """Terminate a POSIX process group with SIGTERM -> grace -> SIGKILL.
+
+    Polls ``os.killpg(pgid, 0)`` rather than ``os.kill(pgid, 0)`` so surviving
+    descendants keep the cleanup loop active even after the group leader exits.
+    Returns True if the group is gone after cleanup, False if signaling was
+    denied or unsupported. Refuses invalid PGIDs or the caller's own group.
+    """
     if os.name == "nt":
-        return
+        return True
     killpg = getattr(os, "killpg", None)
+    getpgrp = getattr(os, "getpgrp", None)
     sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
-    if killpg is None:
-        return
+    if killpg is None or pgid <= 0:
+        return False
+    if getpgrp is not None and pgid == getpgrp():
+        return False
     try:
-        killpg(pid, signal.SIGTERM)
+        killpg(pgid, signal.SIGTERM)
     except ProcessLookupError:
-        return
-    deadline = time.monotonic() + grace_seconds
+        return True
+    except PermissionError:
+        return False
+    deadline = time.monotonic() + max(0.0, grace_seconds)
     while time.monotonic() < deadline:
         try:
-            os.kill(pid, 0)
+            killpg(pgid, 0)
         except ProcessLookupError:
-            return
+            return True
+        except PermissionError:
+            return False
         time.sleep(0.05)
     try:
-        killpg(pid, sigkill)
+        killpg(pgid, sigkill)
     except ProcessLookupError:
-        return
+        return True
+    except PermissionError:
+        return False
+    return True

@@ -9,22 +9,28 @@ Enforces:
 - Explicit ``--cpus``, ``--memory``, and ``--pids-limit``
 - Controlled ``--tmpfs /tmp:rw,noexec,nosuid,nodev,size=...``
 - Minimal workspace bind mount (no Docker socket or sensitive host mounts)
-- Guaranteed ``docker rm -f`` cleanup on every outcome
+- Bounded streaming stdout/stderr capture (real memory bound at ``max_output_bytes``)
+- Explicit, verified ``docker rm -f`` cleanup on every outcome (never silently ignored)
 - Fail-closed when Docker binary or daemon is unavailable (no insecure host fallback)
 """
 
 from __future__ import annotations
 
-import contextlib
+import logging
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from aegis.core.exceptions import ExecutionBoundaryError
+
+_LOGGER = logging.getLogger(__name__)
+_READ_CHUNK_BYTES = 8192
 
 
 class DockerSandboxConfig(BaseModel):
@@ -51,6 +57,10 @@ class DockerExecutionResult:
     stdout: str
     stderr: str
     timed_out: bool
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
+    cleanup_verified: bool = True
+    cleanup_error: str | None = None
 
 
 def docker_available() -> bool:
@@ -87,6 +97,7 @@ def build_hardened_docker_command(
         "--name",
         container_name,
         "--rm",
+        "-i",
         "--network",
         "none",
         "--read-only",
@@ -113,13 +124,82 @@ def build_hardened_docker_command(
     ]
 
 
+class _BoundedStreamReader:
+    """Reads a subprocess byte stream with a hard in-memory cap while draining pipes."""
+
+    def __init__(self, stream: IO[bytes] | None, max_bytes: int) -> None:
+        self._stream = stream
+        self._max_bytes = max_bytes
+        self._buf = bytearray()
+        self.truncated = False
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        if self._stream is not None:
+            self._thread.start()
+
+    def _run(self) -> None:
+        assert self._stream is not None
+        try:
+            while True:
+                chunk = self._stream.read(_READ_CHUNK_BYTES)
+                if not chunk:
+                    break
+                remaining = self._max_bytes - len(self._buf)
+                if remaining > 0:
+                    self._buf.extend(chunk[:remaining])
+                    if len(chunk) > remaining:
+                        self.truncated = True
+                else:
+                    self.truncated = True
+        finally:
+            self._stream.close()
+
+    def join_text(self, timeout: float = 2.0) -> str:
+        if self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+        return self._buf.decode("utf-8", errors="replace")
+
+
+def _cleanup_container(container_name: str) -> tuple[bool, str | None]:
+    """Force-remove a container and report explicit verification status."""
+    try:
+        proc = subprocess.run(
+            ["docker", "rm", "-f", container_name],
+            capture_output=True,
+            timeout=5.0,
+            text=True,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        msg = f"docker rm -f {container_name} failed: {exc}"
+        _LOGGER.warning(msg)
+        return False, msg
+
+    if proc.returncode == 0:
+        return True, None
+    err_text = (proc.stderr or "").strip()
+    lower = err_text.lower()
+    # --rm may have already removed the container cleanly
+    if "no such container" in lower:
+        return True, None
+    msg = f"docker rm -f {container_name} exited {proc.returncode}: {err_text}"
+    _LOGGER.warning(msg)
+    return False, msg
+
+
 class DockerSandboxRunner:
     """Executes bounded commands inside a hardened Docker container (fail-closed)."""
 
     def __init__(self, config: DockerSandboxConfig) -> None:
         self._config = config
 
-    def run(self, command: list[str]) -> DockerExecutionResult:
+    def run(
+        self,
+        command: list[str],
+        *,
+        stdin_payload: str | None = None,
+    ) -> DockerExecutionResult:
         if not docker_available():
             raise ExecutionBoundaryError(
                 "Docker daemon is unavailable; refusing insecure host fallback (fail-closed)"
@@ -127,48 +207,47 @@ class DockerSandboxRunner:
         cname = f"aegis-sb-{uuid4().hex[:12]}"
         argv = build_hardened_docker_command(self._config, command, container_name=cname)
         timed_out = False
+        returncode = -1
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE if stdin_payload is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        out_reader = _BoundedStreamReader(proc.stdout, self._config.max_output_bytes)
+        err_reader = _BoundedStreamReader(proc.stderr, self._config.max_output_bytes)
+        out_reader.start()
+        err_reader.start()
+
         try:
-            proc = subprocess.run(
-                argv,
-                capture_output=True,
-                timeout=self._config.timeout_seconds,
-                text=True,
-                check=False,
-            )
-            stdout = (proc.stdout or "")[: self._config.max_output_bytes]
-            stderr = (proc.stderr or "")[: self._config.max_output_bytes]
-            return DockerExecutionResult(
-                container_name=cname,
-                returncode=proc.returncode,
-                stdout=stdout,
-                stderr=stderr,
-                timed_out=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            timed_out = True
-            out_raw = (
-                exc.stdout.decode("utf-8", errors="replace")
-                if isinstance(exc.stdout, bytes)
-                else (exc.stdout or "")
-            )
-            err_raw = (
-                exc.stderr.decode("utf-8", errors="replace")
-                if isinstance(exc.stderr, bytes)
-                else (exc.stderr or "")
-            )
-            return DockerExecutionResult(
-                container_name=cname,
-                returncode=-1,
-                stdout=out_raw[: self._config.max_output_bytes],
-                stderr=err_raw[: self._config.max_output_bytes],
-                timed_out=timed_out,
-            )
+            if stdin_payload is not None and proc.stdin is not None:
+                try:
+                    proc.stdin.write(stdin_payload.encode("utf-8"))
+                    proc.stdin.flush()
+                except BrokenPipeError:
+                    pass
+                finally:
+                    proc.stdin.close()
+            try:
+                returncode = proc.wait(timeout=self._config.timeout_seconds)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                proc.kill()
+                proc.wait(timeout=2.0)
+                returncode = -1
         finally:
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                subprocess.run(
-                    ["docker", "rm", "-f", cname],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5.0,
-                    check=False,
-                )
+            cleanup_ok, cleanup_err = _cleanup_container(cname)
+
+        stdout = out_reader.join_text()
+        stderr = err_reader.join_text()
+        return DockerExecutionResult(
+            container_name=cname,
+            returncode=returncode,
+            stdout=stdout,
+            stderr=stderr,
+            timed_out=timed_out,
+            stdout_truncated=out_reader.truncated,
+            stderr_truncated=err_reader.truncated,
+            cleanup_verified=cleanup_ok,
+            cleanup_error=cleanup_err,
+        )

@@ -1,6 +1,7 @@
 """Configuration for isolated SubprocessToolWorker."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +30,8 @@ class WorkerConfig(BaseModel):
     max_open_fds: int | None = Field(default=None, ge=16)
     max_pids: int | None = Field(default=None, ge=1)
     tmp_dir: Path | None = None
+    execution_backend: Literal["subprocess", "docker"] = "subprocess"
+    docker_image: str | None = None
     max_request_bytes: int = Field(default=65536, ge=256)
     max_response_bytes: int = Field(default=131072, ge=256)
     max_stderr_bytes: int = Field(default=16384, ge=128)

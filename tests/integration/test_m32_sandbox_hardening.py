@@ -98,10 +98,15 @@ def test_windows_job_object_terminates_descendant_on_close(tmp_path: Path) -> No
     try:
         job.assign_process(int(proc._handle))
         deadline = time.monotonic() + 5.0
-        while not pid_file.exists() and time.monotonic() < deadline:
+        child_pid_text = ""
+        while time.monotonic() < deadline:
+            if pid_file.exists():
+                child_pid_text = pid_file.read_text(encoding="utf-8").strip()
+                if child_pid_text:
+                    break
             time.sleep(0.05)
-        assert pid_file.exists(), "Parent worker failed to spawn descendant process"
-        child_pid = int(pid_file.read_text(encoding="utf-8").strip())
+        assert child_pid_text, "Parent worker failed to spawn descendant process"
+        child_pid = int(child_pid_text)
         assert _pid_alive(child_pid) is True
     finally:
         # Closing the handle MUST terminate both parent and descendant via KILL_ON_JOB_CLOSE
