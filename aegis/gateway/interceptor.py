@@ -50,6 +50,7 @@ class CanonicalActionGateway:
         enable_provenance: bool = True,
         enable_delegation: bool = True,
         enable_risk: bool = True,
+        require_task_goal: bool = False,
     ) -> None:
         self._policy = policy_evaluator
         self._dispatcher = dispatcher
@@ -58,6 +59,7 @@ class CanonicalActionGateway:
         self._enable_provenance = enable_provenance
         self._enable_delegation = enable_delegation
         self._enable_risk = enable_risk
+        self._require_task_goal = require_task_goal
         self._provenance = (provenance_evaluator or ProvenanceEvaluator()) if enable_provenance else None
         self._delegation = (delegation_evaluator or DelegationEvaluator()) if enable_delegation else None
         self._goal_evaluator = goal_evaluator or GoalAwareEvaluator()
@@ -124,13 +126,14 @@ class CanonicalActionGateway:
         deleg_result = self._delegation.evaluate(verified_envelope) if self._delegation is not None else None
 
         # 5b. Evaluate goal-aware alignment when an authenticated task goal is provided
+        # or when require_task_goal=True (missing goal fails safe to REQUIRE_APPROVAL).
         goal_result: GoalEvaluationResult | None = (
             self._goal_evaluator.evaluate(
                 verified_envelope,
                 task_goal,
                 expected_goal_hash=expected_goal_hash,
             )
-            if (task_goal is not None or expected_goal_hash is not None)
+            if (self._require_task_goal or task_goal is not None or expected_goal_hash is not None)
             else None
         )
 

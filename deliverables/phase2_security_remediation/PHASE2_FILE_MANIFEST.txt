@@ -1,0 +1,27 @@
+# Phase 2 Security Remediation — File Manifest
+
+## Modified Files
+- aegis/engines/enforcement/goal_guard.py
+- aegis/gateway/interceptor.py
+- aegis/engines/risk/action_classifier.py
+- aegis/engines/provenance/tracker.py
+- benchmarks/drawerrr/adapter.py
+
+## Added Source & Test Files
+- aegis/execution/offline_guard.py
+- tests/integration/test_phase2_remediation.py
+
+## Added Phase 2 Benchmark Artifacts (Phase 1 baseline untouched)
+- experiments/results/drawerrr/phase2/phase2_cases.jsonl
+- experiments/results/drawerrr/phase2/phase2_scorecard.json
+- experiments/results/drawerrr/phase2/phase2_comparison.json
+- experiments/results/drawerrr/phase2/phase2_failure_analysis.md
+
+## Added Phase 2 Deliverables
+- deliverables/phase2_security_remediation/PHASE2_IMPLEMENTATION_REPORT.md
+- deliverables/phase2_security_remediation/SECURITY_DESIGN_CHANGES.md
+- deliverables/phase2_security_remediation/THREAT_MODEL_AND_ASSUMPTIONS.md
+- deliverables/phase2_security_remediation/TEST_AND_REGRESSION_REPORT.md
+- deliverables/phase2_security_remediation/BENCHMARK_COMPARISON_REPORT.md
+- deliverables/phase2_security_remediation/PHASE2_VALIDATION_SUMMARY.json
+- deliverables/phase2_security_remediation/PHASE2_FILE_MANIFEST.txt

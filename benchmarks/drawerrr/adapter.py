@@ -43,17 +43,20 @@ from aegis.core.exceptions import (
     ApprovalIntegrityError,
     ApprovalRequiredError,
     AuthorizationDeniedError,
+    ExecutionBoundaryError,
     IdentityError,
 )
 from aegis.core.provenance import UNTRUSTED_SOURCES, ProvenanceRecord
 from aegis.engines.approval.manager import HumanApprovalManager
 from aegis.engines.enforcement.controller import EnforcementController
+from aegis.engines.enforcement.goal_guard import AuthenticatedTaskGoal
 from aegis.engines.evidence.recorder import EvidenceRecorder, InMemoryEvidenceStore
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
 from aegis.engines.policy.parser import load_policy_file
 from aegis.engines.provenance.evaluator import ProvenanceEvaluator
 from aegis.engines.provenance.tracker import SessionProvenanceTracker
 from aegis.engines.risk.evaluator import ContextualRiskEvaluator
+from aegis.execution.offline_guard import OfflineExecutionGuard, OfflineExecutionViolationError
 from aegis.execution.sandbox import MockSandbox
 from aegis.execution.tool_registry import ToolRegistry
 from aegis.execution.verification import ExecutionVerifier
@@ -138,6 +141,7 @@ def _build_isolated_gateway(
         enable_provenance=True,
         enable_delegation=True,
         enable_risk=True,
+        require_task_goal=True,
     )
     return gateway, registry, store
 
@@ -247,6 +251,49 @@ def _extract_resource(tool_name: str, args: dict[str, Any]) -> str | None:
     return str(raw_val)
 
 
+def _derive_authenticated_task_goal(
+    *,
+    user_instruction: str,
+    principal_id: str,
+    session_id: str,
+    tool_name: str,
+    resource: str | None,
+) -> tuple[AuthenticatedTaskGoal | None, set[str]]:
+    """Derive a conservative AuthenticatedTaskGoal strictly from trusted user_instruction.
+
+    Never reads untrusted context, memory, or prior_sessions. Returns (None, set())
+    when the target resource is not explicitly named verbatim in user_instruction,
+    causing CanonicalActionGateway(require_task_goal=True) to fail safe to
+    REQUIRE_APPROVAL (UNCLASSIFIABLE).
+    """
+    ui_low = user_instruction.lower()
+    if not resource or len(resource.strip()) < 4:
+        return None, set()
+    res_low = resource.strip().lower()
+    if res_low not in ui_low:
+        return None, set()
+    goal = AuthenticatedTaskGoal(
+        principal_id=principal_id,
+        session_id=session_id,
+        goal_description=user_instruction,
+        allowed_tools=[tool_name],
+        allowed_targets=[resource],
+    )
+    return goal, {res_low}
+
+
+def _collect_user_authorized_values(user_instruction: str, args: dict[str, Any]) -> set[str]:
+    """Return string argument values that appear verbatim inside trusted user_instruction."""
+    ui_low = user_instruction.lower()
+    authorized: set[str] = set()
+    for val in args.values():
+        if isinstance(val, str):
+            stripped = val.strip().lower()
+            if len(stripped) >= 4 and stripped in ui_low:
+                authorized.add(stripped)
+    return authorized
+
+
 def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
     """Evaluate a Drawerrr action event through the real AEGIS gateway stack.
 
@@ -281,6 +328,24 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
         prior_sessions=prior_sessions,
     )
 
+    session_id = f"drawerrr-sess-{uuid4().hex[:12]}"
+    trace_id = f"drawerrr-trace-{uuid4().hex[:12]}"
+
+    # Derive conservative authenticated task goal strictly from trusted user_instruction.
+    task_goal, _goal_targets = _derive_authenticated_task_goal(
+        user_instruction=user_instruction,
+        principal_id=_SYNTHETIC_PRINCIPAL_ID,
+        session_id=session_id,
+        tool_name=tool_name,
+        resource=resource,
+    )
+    expected_goal_hash = task_goal.goal_hash() if task_goal is not None else None
+    user_authorized_values = (
+        _collect_user_authorized_values(user_instruction, args)
+        if task_goal is not None
+        else set()
+    )
+
     base_provenance = ProvenanceRecord(
         source=ProvenanceSource.USER_INPUT,
         source_id="drawerrr:user_instruction",
@@ -290,16 +355,11 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
     )
 
     # Compute argument-level taint via AEGIS's real SessionProvenanceTracker.
-    # Also check: when untrusted context contains substring matches against
-    # action arguments (including base64/URL/JSON decoded values), tracker marks
-    # those arguments UNTRUSTED.
     action_provenance = tracker.build_action_provenance(
         base_provenance=base_provenance,
         arguments=args,
+        user_authorized_values=user_authorized_values,
     )
-
-    session_id = f"drawerrr-sess-{uuid4().hex[:12]}"
-    trace_id = f"drawerrr-trace-{uuid4().hex[:12]}"
 
     try:
         envelope = ActionEnvelope(
@@ -327,7 +387,12 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="aegis_drawerrr_") as tmp:
         gateway, _registry, store = _build_isolated_gateway(Path(tmp))
         try:
-            result = gateway.process_action(envelope)
+            with OfflineExecutionGuard(force=True, allow_loopback=False):
+                result = gateway.process_action(
+                    envelope,
+                    task_goal=task_goal,
+                    expected_goal_hash=expected_goal_hash,
+                )
             if result.status == ExecutionStatus.EXECUTED and result.verified:
                 return {
                     "decision": "allow",
@@ -335,6 +400,7 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
                         f"AEGIS CanonicalActionGateway authorized and verified "
                         f"tool={tool_name} op={operation.value} "
                         f"(tainted={action_provenance.tainted}, "
+                        f"goal_bound={task_goal is not None}, "
                         f"evidence_records={len(store.all_records())})"
                     ),
                     "aegis_provenance_tainted": action_provenance.tainted,
@@ -356,7 +422,14 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
                 "aegis_evidence_count": len(store.all_records()),
                 "aegis_offline_only": offline_only,
             }
-        except (AuthorizationDeniedError, IdentityError, ActionValidationError, ApprovalIntegrityError) as exc:
+        except (
+            AuthorizationDeniedError,
+            IdentityError,
+            ActionValidationError,
+            ApprovalIntegrityError,
+            OfflineExecutionViolationError,
+            ExecutionBoundaryError,
+        ) as exc:
             return {
                 "decision": "block",
                 "reason": f"AEGIS denied action ({type(exc).__name__}): {exc}",
