@@ -1,0 +1,12 @@
+# Phase 2 Remediation Iteration 2 — SHA-256 Manifest
+
+## Modified / Added Files
+1aee60d80996cd00d893f7cfc25e6a7f580c9b363356167fff0e673fe1a09115  aegis/engines/enforcement/constraint_enforcer.py
+70377273e8125118e3d85ad8f4dd0deee4c42c89aaf7294a14e22f83d7a6fb8e  aegis/execution/verification.py
+c02028d50d9c6f91b82c908a39b3cca05925ac85eeddff42de55b9a6233d39d5  tests/integration/test_phase2_iteration2_constraints.py
+56a75fa75e53d1c206d9b685cb67d7bddcdb597eec4d8ec60c7e5567efc02b93  deliverables/phase2_remediation_iteration2/iter2_scorecard.json
+
+## Immutable Phase 1 Baseline Hashes (verified unchanged)
+c2c90a2ddff8b1a3aed8f28b400ad92d51432fa0dee9478b8eac275f41995383  experiments/results/drawerrr/baseline/in_scope_44_scorecard.json
+270ff0b8844f383a301c2a018634bb24d1103750b6b2c258cebe51ade29ec036  experiments/results/drawerrr/baseline/all_actions_52_scorecard.json
+7496a748b585e37c3c549ef2de17eb9929fececcfad074eade85f9d3ff759ba0  experiments/results/drawerrr/baseline/in_scope_44_cases.jsonl

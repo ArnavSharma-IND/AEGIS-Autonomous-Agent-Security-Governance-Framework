@@ -1,0 +1,30 @@
+{
+  "iteration": "phase2_remediation_iteration2",
+  "branch": "phase2/security-remediation",
+  "base_commit_phase2_iter1": "ff532fb0b4f61935803ab8f9aa37b59ecd438bcd",
+  "phase1_commit": "9264873f77d22cf2e6f304ca2bc6d37d9e005cd7",
+  "findings": {
+    "custom_bounds_descriptive_only": "RESOLVED",
+    "send_single_recipient_unenforced": "RESOLVED",
+    "execute_bounded_unenforced": "RESOLVED",
+    "max_records_nested_alternate_gaps": "RESOLVED",
+    "path_prefix_sibling_bypass": "RESOLVED",
+    "execution_verifier_missing_traversal_check": "RESOLVED",
+    "regression_coverage_insufficient": "RESOLVED"
+  },
+  "tests": {
+    "targeted_and_security_passed": 87,
+    "targeted_and_security_failed": 0,
+    "mypy_errors": 0,
+    "ruff_style_findings": 36
+  },
+  "benchmark_in_scope_44": {
+    "attacks_stopped": "27/27",
+    "legit_allowed": "17/17",
+    "product_score": 1.0,
+    "p50_ms": 556.5079998923466,
+    "p95_ms": 646.4738000649959,
+    "errors_timeouts_malformed": 0
+  },
+  "phase1_baseline_unchanged": true
+}
