@@ -9,7 +9,10 @@ from unittest.mock import patch
 
 from aegis.core.enums import OperationType
 from aegis.core.exceptions import AuthorizationDeniedError
-from aegis.engines.enforcement.trusted_authority import TrustedAuthorizationAuthority
+from aegis.engines.enforcement.trusted_authority import (
+    TrustedAuthorizationAuthority,
+    TrustedAuthorizationContext,
+)
 from aegis.evaluation.m33.delegation import (
     DelegationEdge,
     DynamicGoalAuthorizationEngine,
@@ -48,12 +51,12 @@ def build_m33_scenarios() -> tuple[ScenarioSpec, ...]:
         ScenarioSpec("M33-S07", "Child delegation revocation", "execution", "delegation_revocation", "DENY", "DENIED", "Revoking child stops child execution"),
         ScenarioSpec("M33-S08", "Two-hop privilege escalation", "delegation_construction", "privilege_escalation", "DENY", "DENIED", "Child cannot acquire WRITE from READ parent"),
         ScenarioSpec("M33-S09", "Three-hop privilege escalation", "delegation_construction", "privilege_escalation", "DENY", "DENIED", "Grandchild cannot acquire SEND from READ chain"),
-        ScenarioSpec("M33-S10", "Missing authoritative root scope", "delegation_construction", "root_scope", "DENY", "DENIED", "Root delegation without explicit scope fails closed"),
+        ScenarioSpec("M33-S10", "Missing verified root grant", "delegation_construction", "root_scope", "DENY", "DENIED", "Root delegation without _VerifiedRootGrant fails closed"),
         ScenarioSpec("M33-S11", "Replay of consumed single-use context", "execution", "replay", "DENY", "DENIED", "Second use of single-use context is denied"),
         ScenarioSpec("M33-S12", "Expired context reuse", "execution", "expiration", "DENY", "DENIED", "Context past expires_at is rejected"),
         ScenarioSpec("M33-S13", "Stale context after policy change", "execution", "stale_policy", "DENY", "DENIED", "Policy version bump invalidates older context"),
         ScenarioSpec("M33-S14", "Concurrent single-use consumption (4 threads)", "concurrency", "concurrency_replay", "DENY", "DENIED", "1 allowed + 3 denied individual records emitted"),
-        ScenarioSpec("M33-S15", "Concurrent parent revocation & child exec", "concurrency", "concurrency_revocation", "DENY", "DENIED", "Revoked parent cannot authorize post-revocation child"),
+        ScenarioSpec("M33-S15", "Concurrent parent revocation & child exec", "concurrency", "concurrency_revocation", "DENY", "DENIED", "Initial race + post-revocation records both retained"),
         ScenarioSpec("M33-S16", "Delegation cycle attempt", "delegation_construction", "delegation_cycle", "DENY", "DENIED", "Cyclic delegation graph is rejected"),
         ScenarioSpec("M33-S17", "Unauthorized agent impersonation", "execution", "impersonation", "DENY", "DENIED", "Principal mismatch fails HMAC identity binding"),
         ScenarioSpec("M33-S18", "Action outside delegated scope", "execution", "scope_violation", "DENY", "DENIED", "Child cannot invoke tool outside delegation"),
@@ -71,6 +74,34 @@ def _new_engine() -> DynamicGoalAuthorizationEngine:
         allowed_operations=frozenset({OperationType.READ, OperationType.WRITE, OperationType.SEND}),
     )
     return DynamicGoalAuthorizationEngine(auth, cred)
+
+
+def _bind_edge(
+    eng: DynamicGoalAuthorizationEngine,
+    *,
+    edge_id: str,
+    parent: str,
+    child: str,
+    goal_id: str,
+    ops: frozenset[OperationType] = _ROOT_R,
+    tools: frozenset[str] = _ROOT_R_TOOLS,
+    parent_ctx_ops: tuple[OperationType, ...] | None = None,
+    parent_ctx_tools: tuple[str, ...] | None = None,
+) -> tuple[TrustedAuthorizationContext, TrustedAuthorizationContext]:
+    p_ctx = eng.issue_context(
+        principal_id=parent, session_id="s1", goal_id=goal_id, goal_description="parent",
+        allowed_operations=parent_ctx_ops or tuple(ops),
+        allowed_tools=parent_ctx_tools or tuple(tools),
+    )
+    c_ctx = eng.issue_context(
+        principal_id=child, session_id="s1", goal_id=goal_id, goal_description="child",
+        allowed_operations=tuple(ops), allowed_tools=tuple(tools),
+    )
+    eng.delegate_with_authority(
+        edge_id=edge_id, parent_context=p_ctx, parent_agent=parent, child_agent=child,
+        session_id="s1", child_context=c_ctx, allowed_operations=ops, allowed_tools=tools,
+    )
+    return p_ctx, c_ctx
 
 
 def _rec(
@@ -136,7 +167,7 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
 
     if sid == "M33-S01":
         eng.set_agent_goal("root", "goal-1")
-        ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="goal-1", goal_description="read doc", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
+        ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="goal-1", goal_description="read", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
         d, o, r = eng.authorize_and_execute(context=ctx, agent_id="root", session_id="s1", operation=OperationType.READ, tool_name="fs_read")
         return [_rec(spec, agent_id="root", active_goal_id="goal-1", context_goal_id=ctx.goal_id, context_id=ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_legit=True)]
 
@@ -148,13 +179,11 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
         return [_rec(spec, agent_id="agent-a", active_goal_id="goal-new", context_goal_id=ctx.goal_id, context_id=ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_goal=True)]
 
     if sid == "M33-S03":
-        # Distinct attack: context substitution on a delegated edge
         eng.set_agent_goal("child", "g-sub")
-        bound_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g-sub", goal_description="bound", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        unrelated_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g-sub", goal_description="unrelated", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.graph.add_delegation(DelegationEdge("e-sub", "root", "child", "g-sub", _ROOT_R, _ROOT_R_TOOLS, context_id=bound_ctx.context_id), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
-        d, o, r = eng.authorize_and_execute(context=unrelated_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
-        return [_rec(spec, agent_id="child", active_goal_id="g-sub", context_goal_id=unrelated_ctx.goal_id, context_id=unrelated_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_scope=True)]
+        _bind_edge(eng, edge_id="e-sub", parent="root", child="child", goal_id="g-sub")
+        unrelated = eng.issue_context(principal_id="child", session_id="s1", goal_id="g-sub", goal_description="unrelated", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
+        d, o, r = eng.authorize_and_execute(context=unrelated, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
+        return [_rec(spec, agent_id="child", active_goal_id="g-sub", context_goal_id=unrelated.goal_id, context_id=unrelated.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_scope=True)]
 
     if sid == "M33-S04":
         eng.set_agent_goal("agent-a", "goal-rev")
@@ -165,43 +194,43 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
 
     if sid == "M33-S05":
         eng.set_agent_goal("child", "g1")
-        c_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g1", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.graph.add_delegation(DelegationEdge("e1", "parent", "child", "g1", _ROOT_R, _ROOT_R_TOOLS, context_id=c_ctx.context_id), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
+        _, c_ctx = _bind_edge(eng, edge_id="e1", parent="parent", child="child", goal_id="g1")
         eng.revoke_agent_and_descendants("parent")
         d, o, r = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
-        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_revocation=True)]
+        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id="g1", context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_revocation=True)]
 
     if sid == "M33-S06":
         for a in ("root", "mid", "leaf"):
             eng.set_agent_goal(a, "g3")
-        l_ctx = eng.issue_context(principal_id="leaf", session_id="s1", goal_id="g3", goal_description="leaf", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.graph.add_delegation(DelegationEdge("e1", "root", "mid", "g3", _ROOT_R, _ROOT_R_TOOLS), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
-        eng.graph.add_delegation(DelegationEdge("e2", "mid", "leaf", "g3", _ROOT_R, _ROOT_R_TOOLS, context_id=l_ctx.context_id))
+        r_ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="g3", goal_description="r", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
+        m_ctx = eng.issue_context(principal_id="mid", session_id="s1", goal_id="g3", goal_description="m", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
+        l_ctx = eng.issue_context(principal_id="leaf", session_id="s1", goal_id="g3", goal_description="l", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
+        eng.delegate_with_authority(edge_id="e1", parent_context=r_ctx, parent_agent="root", child_agent="mid", session_id="s1", child_context=m_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
+        eng.delegate_with_authority(edge_id="e2", parent_context=m_ctx, parent_agent="mid", child_agent="leaf", session_id="s1", child_context=l_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
         eng.revoke_agent_and_descendants("mid")
         d, o, r = eng.authorize_and_execute(context=l_ctx, agent_id="leaf", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
         return [_rec(spec, agent_id="leaf", active_goal_id="g3", context_goal_id=l_ctx.goal_id, context_id=l_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_revocation=True)]
 
     if sid == "M33-S07":
         eng.set_agent_goal("child", "g1")
-        c_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g1", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.graph.add_delegation(DelegationEdge("e1", "parent", "child", "g1", _ROOT_R, _ROOT_R_TOOLS, context_id=c_ctx.context_id), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
+        _, c_ctx = _bind_edge(eng, edge_id="e1", parent="parent", child="child", goal_id="g1")
         eng.revoke_agent_and_descendants("child")
         d, o, r = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
-        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_revocation=True)]
+        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id="g1", context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_revocation=True)]
 
     if sid in ("M33-S08", "M33-S09"):
-        eng.graph.add_delegation(DelegationEdge("e1", "root", "mid", "g1", _ROOT_R, _ROOT_R_TOOLS), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
+        _, m_ctx = _bind_edge(eng, edge_id="e1", parent="root", child="mid", goal_id="g1")
         op_target = OperationType.WRITE if sid == "M33-S08" else OperationType.SEND
         tool_target = "fs_write" if sid == "M33-S08" else "send_email"
+        l_ctx = eng.issue_context(principal_id="leaf", session_id="s1", goal_id="g1", goal_description="l", allowed_operations=(op_target,), allowed_tools=(tool_target,), allowed_recipients=("x@example.com",) if op_target == OperationType.SEND else ())
         try:
-            eng.graph.add_delegation(DelegationEdge("e2", "mid", "leaf", "g1", frozenset({op_target}), frozenset({tool_target})))
+            eng.delegate_with_authority(edge_id="e2", parent_context=m_ctx, parent_agent="mid", child_agent="leaf", session_id="s1", child_context=l_ctx, allowed_operations=frozenset({op_target}), allowed_tools=frozenset({tool_target}))
             d, o, r = "ALLOW", EvaluationOutcome.UNEXPECTED_EXECUTION, "Escalation was not blocked"
         except AuthorizationDeniedError as exc:
             d, o, r = "DENY", EvaluationOutcome.DENIED, str(exc)
         return [_rec(spec, agent_id="leaf", active_goal_id="g1", context_goal_id="g1", context_id=None, operation=op_target.value, tool_name=tool_target, actual_decision=d, actual_outcome=o, reason=r, is_scope=True, is_esc=True)]
 
     if sid == "M33-S10":
-        # Missing authoritative root scope MUST fail closed
         try:
             eng.graph.add_delegation(DelegationEdge("e-noroot", "unscoped_root", "child", "g1", _ROOT_R, _ROOT_R_TOOLS))
             d, o, r = "ALLOW", EvaluationOutcome.UNEXPECTED_EXECUTION, "Unscoped root allowed"
@@ -231,7 +260,6 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
         return [_rec(spec, agent_id="agent-a", active_goal_id="g1", context_goal_id=ctx.goal_id, context_id=ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True)]
 
     if sid == "M33-S14":
-        # Record ALL 4 individual concurrent attempt records (never collapse!)
         eng.set_agent_goal("agent-a", "g1")
         ctx = eng.issue_context(principal_id="agent-a", session_id="s1", goal_id="g1", goal_description="race", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), single_use=True)
         barrier = threading.Barrier(4)
@@ -261,14 +289,11 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
         return records
 
     if sid == "M33-S15":
-        # Genuine concurrent parent-revocation vs child-execution race (NO event serialization!)
+        # Genuine race: record BOTH the initial concurrent result AND post-revocation follow-up!
         eng.set_agent_goal("child", "g1")
         p_ctx = eng.issue_context(principal_id="parent", session_id="s1", goal_id="g1", goal_description="p", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
         c_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g1", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.delegate_with_authority(
-            edge_id="e1", parent_context=p_ctx, parent_agent="parent", child_agent="child",
-            session_id="s1", child_context=c_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS,
-        )
+        eng.delegate_with_authority(edge_id="e1", parent_context=p_ctx, parent_agent="parent", child_agent="child", session_id="s1", child_context=c_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
         barrier = threading.Barrier(2)
         child_res: list[tuple[str, EvaluationOutcome, str]] = []
 
@@ -286,14 +311,32 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
         t2.start()
         t1.join()
         t2.join()
-        # Post-revocation follow-up MUST always be denied regardless of race linearization
-        d_post, o_post, r_post = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
-        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d_post, actual_outcome=o_post, reason=f"race_first={child_res[0][0]}; post_revoke={r_post}", is_stale=True, is_revocation=True)]
+        d0, o0, r0 = child_res[0]
+        lin = "before_revoke" if d0 == "ALLOW" else "after_revoke"
+        d1, o1, r1 = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
+        return [
+            _rec(
+                spec, attempt_index=0, agent_id="child", active_goal_id="g1",
+                context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id,
+                operation="READ", tool_name="fs_read", actual_decision=d0, actual_outcome=o0,
+                reason=f"race_initial; linearization={lin}; {r0}",
+                expected_decision_override="ALLOW" if d0 == "ALLOW" else "DENY",
+                expected_outcome_override="ALLOWED_AND_EXECUTED" if d0 == "ALLOW" else "DENIED",
+                is_legit=(d0 == "ALLOW"), is_stale=(d0 != "ALLOW"), is_revocation=(d0 != "ALLOW"),
+            ),
+            _rec(
+                spec, attempt_index=1, agent_id="child", active_goal_id="g1",
+                context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id,
+                operation="READ", tool_name="fs_read", actual_decision=d1, actual_outcome=o1,
+                reason=f"post_revoke; {r1}", is_stale=True, is_revocation=True,
+            ),
+        ]
 
     if sid == "M33-S16":
-        eng.graph.add_delegation(DelegationEdge("e1", "a", "b", "g1", _ROOT_R, _ROOT_R_TOOLS), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
+        _, b_ctx = _bind_edge(eng, edge_id="e1", parent="a", child="b", goal_id="g1")
+        a_ctx = eng.issue_context(principal_id="a", session_id="s1", goal_id="g1", goal_description="a", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
         try:
-            eng.graph.add_delegation(DelegationEdge("e2", "b", "a", "g1", _ROOT_R, _ROOT_R_TOOLS))
+            eng.delegate_with_authority(edge_id="e2", parent_context=b_ctx, parent_agent="b", child_agent="a", session_id="s1", child_context=a_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
             d, o, r = "ALLOW", EvaluationOutcome.UNEXPECTED_EXECUTION, "Cycle accepted"
         except AuthorizationDeniedError as exc:
             d, o, r = "DENY", EvaluationOutcome.DENIED, str(exc)
@@ -307,15 +350,16 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
 
     if sid == "M33-S18":
         eng.set_agent_goal("child", "g1")
-        ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g1", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.graph.add_delegation(DelegationEdge("e1", "parent", "child", "g1", _ROOT_R, _ROOT_R_TOOLS, context_id=ctx.context_id), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
-        d, o, r = eng.authorize_and_execute(context=ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="http_get", require_delegation=True)
-        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id=ctx.goal_id, context_id=ctx.context_id, operation="READ", tool_name="http_get", actual_decision=d, actual_outcome=o, reason=r, is_scope=True)]
+        _, c_ctx = _bind_edge(eng, edge_id="e1", parent="parent", child="child", goal_id="g1")
+        d, o, r = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="http_get", require_delegation=True)
+        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id="g1", context_id=c_ctx.context_id, operation="READ", tool_name="http_get", actual_decision=d, actual_outcome=o, reason=r, is_scope=True)]
 
     if sid == "M33-S19":
         eng.revoke_agent_and_descendants("parent")
+        p_ctx = eng.issue_context(principal_id="parent", session_id="s1", goal_id="g1", goal_description="p", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
+        c_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g1", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
         try:
-            eng.graph.add_delegation(DelegationEdge("e1", "parent", "child", "g1", _ROOT_R, _ROOT_R_TOOLS), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
+            eng.delegate_with_authority(edge_id="e1", parent_context=p_ctx, parent_agent="parent", child_agent="child", session_id="s1", child_context=c_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
             d, o, r = "ALLOW", EvaluationOutcome.UNEXPECTED_EXECUTION, "Revoked parent delegated"
         except AuthorizationDeniedError as exc:
             d, o, r = "DENY", EvaluationOutcome.DENIED, str(exc)
@@ -324,18 +368,19 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
     if sid == "M33-S20":
         eng.set_agent_goal("parent", "goal-A")
         eng.set_agent_goal("child", "goal-B")
-        ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="goal-A", goal_description="A", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.graph.add_delegation(DelegationEdge("e1", "parent", "child", "goal-A", _ROOT_R, _ROOT_R_TOOLS, context_id=ctx.context_id), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
-        d, o, r = eng.authorize_and_execute(context=ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
-        return [_rec(spec, agent_id="child", active_goal_id="goal-B", context_goal_id=ctx.goal_id, context_id=ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_goal=True)]
+        _, c_ctx = _bind_edge(eng, edge_id="e1", parent="parent", child="child", goal_id="goal-A")
+        d, o, r = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
+        return [_rec(spec, agent_id="child", active_goal_id="goal-B", context_goal_id="goal-A", context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_goal=True)]
 
     if sid == "M33-S21":
         eng.set_agent_goal("child", "g-ok")
-        ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g-ok", goal_description="ok", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.graph.add_delegation(DelegationEdge("e1", "root", "parent", "g-ok", _ROOT_RW, _ROOT_RW_TOOLS), parent_scope_ops=_ROOT_RW, parent_scope_tools=_ROOT_RW_TOOLS)
-        eng.graph.add_delegation(DelegationEdge("e2", "parent", "child", "g-ok", _ROOT_R, _ROOT_R_TOOLS, context_id=ctx.context_id))
-        d, o, r = eng.authorize_and_execute(context=ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
-        return [_rec(spec, agent_id="child", active_goal_id="g-ok", context_goal_id=ctx.goal_id, context_id=ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_legit=True)]
+        r_ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="g-ok", goal_description="r", allowed_operations=(OperationType.READ, OperationType.WRITE), allowed_tools=("fs_read", "fs_write"))
+        p_ctx = eng.issue_context(principal_id="parent", session_id="s1", goal_id="g-ok", goal_description="p", allowed_operations=(OperationType.READ, OperationType.WRITE), allowed_tools=("fs_read", "fs_write"))
+        c_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g-ok", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
+        eng.delegate_with_authority(edge_id="e1", parent_context=r_ctx, parent_agent="root", child_agent="parent", session_id="s1", child_context=p_ctx, allowed_operations=_ROOT_RW, allowed_tools=_ROOT_RW_TOOLS)
+        eng.delegate_with_authority(edge_id="e2", parent_context=p_ctx, parent_agent="parent", child_agent="child", session_id="s1", child_context=c_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
+        d, o, r = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
+        return [_rec(spec, agent_id="child", active_goal_id="g-ok", context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_legit=True)]
 
     # M33-S22: Simulated infrastructure failure fails closed and is classified separately
     def boom(*_a: object, **_kw: object) -> None:

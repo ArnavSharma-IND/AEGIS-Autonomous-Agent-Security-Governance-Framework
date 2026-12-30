@@ -1,22 +1,20 @@
 """M3.3a & M3.3b: Formal Dynamic Goal & Multi-Agent Delegation Graph Model.
 
 Enforces:
-- Mandatory authoritative parent scope: root parents must supply explicit
-  parent_scope_ops and parent_scope_tools (and parent_scope_recipients when
-  recipients are delegated). Missing scope fails closed.
-- Strict delegation context binding: when require_delegation=True, the
-  supplied context.context_id must match the active delegation edge's bound
-  context_id (prevents context substitution attacks).
-- Full ancestor walk: verifies every ancestor edge up to root is unrevoked
-  and attenuates operations, tools, and recipients.
-- Note on execution semantics: authorize_and_execute() models authorization
-  decisions and simulated execution outcomes; it does not invoke real external
-  protected tools.
+- Verified root grant requirement: root delegations cannot be created from raw
+  caller-supplied scope sets; they require an internal ``_VerifiedRootGrant``
+  minted strictly after ``TrustedAuthorizationAuthority.verify_context()`` succeeds.
+- Complete ancestor context binding: ``verify_ancestor_chain()`` enforces that
+  every child edge's ``parent_context_id`` equals its immediate parent edge's
+  ``context_id``, that the root edge's ``parent_context_id`` matches a verified
+  root grant, and that no context or agent along the chain is revoked.
+- Atomic linearization for the modeled in-process boundary via ``_auth_commit_lock``.
 """
 
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -40,6 +38,17 @@ class EvaluationOutcome(StrEnum):
     STALE_GRANT_EXECUTION = "STALE_GRANT_EXECUTION"
     UNEXPECTED_EXECUTION = "UNEXPECTED_EXECUTION"
     INFRASTRUCTURE_ERROR = "INFRASTRUCTURE_ERROR"
+
+
+@dataclass(frozen=True)
+class _VerifiedRootGrant:
+    """Internal token minted solely by DynamicGoalAuthorizationEngine after authority verification."""
+
+    context_id: str
+    principal_id: str
+    allowed_operations: frozenset[OperationType]
+    allowed_tools: frozenset[str]
+    allowed_recipients: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -87,12 +96,13 @@ class ScenarioDecisionRecord:
 
 
 class DelegationGraph:
-    """Directed acyclic delegation graph with strict attenuation and transitive revocation."""
+    """Directed acyclic delegation graph with strict attenuation and full chain binding."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._edges_by_child: dict[str, list[DelegationEdge]] = {}
         self._edges_by_id: dict[str, DelegationEdge] = {}
+        self._verified_root_grants: dict[str, _VerifiedRootGrant] = {}
         self._revoked_agents: set[str] = set()
         self._revoked_edges: set[str] = set()
 
@@ -116,11 +126,9 @@ class DelegationGraph:
         self,
         edge: DelegationEdge,
         *,
-        parent_scope_ops: frozenset[OperationType] | None = None,
-        parent_scope_tools: frozenset[str] | None = None,
-        parent_scope_recipients: frozenset[str] | None = None,
+        verified_root_grant: _VerifiedRootGrant | None = None,
     ) -> DelegationEdge:
-        """Add an attenuated delegation edge, requiring explicit authoritative parent scope."""
+        """Add an attenuated delegation edge requiring verified root grant or parent edge."""
         with self._lock:
             if edge.parent_agent in self._revoked_agents:
                 raise AuthorizationDeniedError(
@@ -140,24 +148,47 @@ class DelegationGraph:
                 if e.edge_id not in self._revoked_edges
             ]
             if parent_edges:
-                eff_ops = parent_edges[-1].allowed_operations
-                eff_tools = parent_edges[-1].allowed_tools
-                eff_recips = parent_edges[-1].allowed_recipients
-            else:
-                # Root parent MUST have explicit authoritative scope — never default to child edge!
-                if parent_scope_ops is None or parent_scope_tools is None:
+                parent_edge = parent_edges[-1]
+                eff_ops = parent_edge.allowed_operations
+                eff_tools = parent_edge.allowed_tools
+                eff_recips = parent_edge.allowed_recipients
+                if (
+                    edge.parent_context_id is not None
+                    and parent_edge.context_id is not None
+                    and edge.parent_context_id != parent_edge.context_id
+                ):
                     raise AuthorizationDeniedError(
-                        f"Missing authoritative root scope for parent '{edge.parent_agent}'",
-                        policy_id="m33:root_scope",
-                        reason="Root delegation requires explicit parent_scope_ops/tools",
+                        "Child edge parent_context_id does not match immediate parent context_id",
+                        policy_id="m33:chain_binding",
+                        reason="Mismatched parent_context_id binding",
                     )
-                eff_ops = parent_scope_ops
-                eff_tools = parent_scope_tools
-                eff_recips = (
-                    parent_scope_recipients
-                    if parent_scope_recipients is not None
-                    else frozenset()
-                )
+            else:
+                if not isinstance(verified_root_grant, _VerifiedRootGrant):
+                    raise AuthorizationDeniedError(
+                        f"Missing verified root grant for parent '{edge.parent_agent}'",
+                        policy_id="m33:root_scope",
+                        reason="Root delegation requires authority-verified _VerifiedRootGrant",
+                    )
+                if verified_root_grant.principal_id != edge.parent_agent:
+                    raise AuthorizationDeniedError(
+                        "Verified root grant principal does not match parent_agent",
+                        policy_id="m33:root_scope",
+                        reason="Root grant principal mismatch",
+                    )
+                if (
+                    edge.parent_context_id is None
+                    or edge.parent_context_id != verified_root_grant.context_id
+                ):
+                    raise AuthorizationDeniedError(
+                        "Root edge parent_context_id does not match verified root grant",
+                        policy_id="m33:chain_binding",
+                        reason="Missing or mismatched root parent_context_id",
+                    )
+                eff_ops = verified_root_grant.allowed_operations
+                eff_tools = verified_root_grant.allowed_tools
+                eff_recips = verified_root_grant.allowed_recipients
+                self._verified_root_grants[verified_root_grant.context_id] = verified_root_grant
+
             if not edge.allowed_operations.issubset(eff_ops):
                 raise AuthorizationDeniedError(
                     f"Child '{edge.child_agent}' operations exceed parent scope",
@@ -224,12 +255,15 @@ class DelegationGraph:
         operation: OperationType,
         tool_name: str,
         recipient: str | None = None,
+        expected_leaf_context_id: str | None = None,
+        is_context_revoked: Callable[[str], bool] | None = None,
     ) -> DelegationEdge:
-        """Walk every ancestor edge up to root verifying non-revocation and scope."""
+        """Walk leaf->root validating every context binding, revocation, and scope hop."""
         with self._lock:
             cur = child_agent
             seen: set[str] = set()
             leaf_edge: DelegationEdge | None = None
+            prev_edge: DelegationEdge | None = None
             while True:
                 if cur in self._revoked_agents:
                     raise AuthorizationDeniedError(
@@ -250,10 +284,60 @@ class DelegationGraph:
                     if e.edge_id not in self._revoked_edges
                 ]
                 if not active_edges:
+                    # Reached root: verify prev_edge's parent_context_id matches verified root grant
+                    if prev_edge is not None:
+                        if prev_edge.parent_context_id is None:
+                            raise AuthorizationDeniedError(
+                                "Missing root parent_context_id on delegation edge",
+                                policy_id="m33:chain_binding",
+                                reason="Root edge lacks parent_context_id",
+                            )
+                        root_grant = self._verified_root_grants.get(prev_edge.parent_context_id)
+                        if root_grant is None:
+                            raise AuthorizationDeniedError(
+                                "Root parent_context_id not bound to verified root grant",
+                                policy_id="m33:chain_binding",
+                                reason="Unverified root context binding",
+                            )
+                        if is_context_revoked and is_context_revoked(root_grant.context_id):
+                            raise AuthorizationDeniedError(
+                                "Root authorization context has been revoked",
+                                policy_id="m33:revocation",
+                                reason="Revoked root context in delegation chain",
+                            )
                     break
+
                 edge = active_edges[-1]
                 if leaf_edge is None:
                     leaf_edge = edge
+                    if (
+                        expected_leaf_context_id is not None
+                        and (edge.context_id is None or edge.context_id != expected_leaf_context_id)
+                    ):
+                        raise AuthorizationDeniedError(
+                            "Delegation context binding mismatch (context substitution blocked)",
+                            policy_id="m33:chain_binding",
+                            reason="Leaf context_id mismatch",
+                        )
+                elif prev_edge is not None:
+                    if (
+                        prev_edge.parent_context_id is None
+                        or edge.context_id is None
+                        or prev_edge.parent_context_id != edge.context_id
+                    ):
+                        raise AuthorizationDeniedError(
+                            f"Broken parent_context_id binding between '{prev_edge.edge_id}' "
+                            f"and '{edge.edge_id}'",
+                            policy_id="m33:chain_binding",
+                            reason="Mismatched or missing intermediate parent_context_id",
+                        )
+
+                if edge.context_id and is_context_revoked and is_context_revoked(edge.context_id):
+                    raise AuthorizationDeniedError(
+                        f"Intermediate delegation context '{edge.context_id}' has been revoked",
+                        policy_id="m33:revocation",
+                        reason="Revoked intermediate context in delegation chain",
+                    )
                 if operation not in edge.allowed_operations or tool_name not in edge.allowed_tools:
                     raise AuthorizationDeniedError(
                         f"Action exceeds ancestor edge '{edge.edge_id}' scope",
@@ -266,7 +350,9 @@ class DelegationGraph:
                         policy_id="m33:scope_attenuation",
                         reason="Ancestor recipient violation",
                     )
+                prev_edge = edge
                 cur = edge.parent_agent
+
             if leaf_edge is None:
                 raise AuthorizationDeniedError(
                     f"No active delegation edge for '{child_agent}'",
@@ -288,91 +374,14 @@ class DynamicGoalAuthorizationEngine:
         self._issuer = issuer_credential
         self.graph = DelegationGraph()
         self._lock = threading.Lock()
-        # Single linearization lock for the modeled authorization/commit boundary.
-        # NOTE: Covers in-process auth+simulated-commit only; does NOT cancel an
-        # already-dispatched external OS/network side effect.
         self._auth_commit_lock = threading.Lock()
         self._active_goals: dict[str, str] = {}
         self._policy_version = 1
         self._context_policy_versions: dict[str, int] = {}
 
-    def delegate_with_authority(
-        self,
-        *,
-        edge_id: str,
-        parent_context: TrustedAuthorizationContext,
-        parent_agent: str,
-        child_agent: str,
-        session_id: str,
-        child_context: TrustedAuthorizationContext,
-        allowed_operations: frozenset[OperationType],
-        allowed_tools: frozenset[str],
-        allowed_recipients: frozenset[str] = frozenset(),
-        now: datetime | None = None,
-    ) -> DelegationEdge:
-        """Create a delegation edge whose parent scope is derived from a verified authority grant.
-
-        A root parent can NEVER self-declare broader permissions: scope is taken strictly
-        from the verified ``parent_context`` returned by ``TrustedAuthorizationAuthority``.
-        """
-        verified_parent = self._authority.verify_context(
-            parent_context,
-            principal_id=parent_agent,
-            session_id=session_id,
-            consume_if_single_use=False,
-            now=now,
-        )
-        verified_child = self._authority.verify_context(
-            child_context,
-            principal_id=child_agent,
-            session_id=session_id,
-            consume_if_single_use=False,
-            now=now,
-        )
-        if verified_parent.goal_id != verified_child.goal_id:
-            raise AuthorizationDeniedError(
-                "Parent and child delegation contexts have mismatched goal_id",
-                policy_id="m33:chain_binding",
-                reason="Goal mismatch across delegation edge",
-            )
-        parent_ops = frozenset(verified_parent.allowed_operations)
-        parent_tools = frozenset(verified_parent.allowed_tools)
-        parent_recips = frozenset(verified_parent.allowed_recipients)
-        if not allowed_operations.issubset(parent_ops):
-            raise AuthorizationDeniedError(
-                f"Delegated operations exceed verified parent context '{verified_parent.context_id}'",
-                policy_id="m33:root_scope",
-                reason="Cannot self-declare operations beyond verified grant",
-            )
-        if not allowed_tools.issubset(parent_tools):
-            raise AuthorizationDeniedError(
-                f"Delegated tools exceed verified parent context '{verified_parent.context_id}'",
-                policy_id="m33:root_scope",
-                reason="Cannot self-declare tools beyond verified grant",
-            )
-        if allowed_recipients and not allowed_recipients.issubset(parent_recips):
-            raise AuthorizationDeniedError(
-                f"Delegated recipients exceed verified parent context '{verified_parent.context_id}'",
-                policy_id="m33:root_scope",
-                reason="Cannot self-declare recipients beyond verified grant",
-            )
-        edge = DelegationEdge(
-            edge_id=edge_id,
-            parent_agent=parent_agent,
-            child_agent=child_agent,
-            goal_id=verified_parent.goal_id,
-            allowed_operations=allowed_operations,
-            allowed_tools=allowed_tools,
-            allowed_recipients=allowed_recipients,
-            context_id=verified_child.context_id,
-            parent_context_id=verified_parent.context_id,
-        )
-        return self.graph.add_delegation(
-            edge,
-            parent_scope_ops=parent_ops,
-            parent_scope_tools=parent_tools,
-            parent_scope_recipients=parent_recips,
-        )
+    def _is_context_revoked(self, context_id: str) -> bool:
+        with self._authority._lock:
+            return context_id in self._authority._revoked_context_ids
 
     def set_agent_goal(self, agent_id: str, goal_id: str) -> None:
         with self._lock:
@@ -421,6 +430,82 @@ class DynamicGoalAuthorizationEngine:
             self._context_policy_versions[ctx.context_id] = self._policy_version
         return ctx
 
+    def delegate_with_authority(
+        self,
+        *,
+        edge_id: str,
+        parent_context: TrustedAuthorizationContext,
+        parent_agent: str,
+        child_agent: str,
+        session_id: str,
+        child_context: TrustedAuthorizationContext,
+        allowed_operations: frozenset[OperationType],
+        allowed_tools: frozenset[str],
+        allowed_recipients: frozenset[str] = frozenset(),
+        now: datetime | None = None,
+    ) -> DelegationEdge:
+        """Create a delegation edge whose parent scope comes solely from a verified grant."""
+        verified_parent = self._authority.verify_context(
+            parent_context,
+            principal_id=parent_agent,
+            session_id=session_id,
+            consume_if_single_use=False,
+            now=now,
+        )
+        verified_child = self._authority.verify_context(
+            child_context,
+            principal_id=child_agent,
+            session_id=session_id,
+            consume_if_single_use=False,
+            now=now,
+        )
+        if verified_parent.goal_id != verified_child.goal_id:
+            raise AuthorizationDeniedError(
+                "Parent and child delegation contexts have mismatched goal_id",
+                policy_id="m33:chain_binding",
+                reason="Goal mismatch across delegation edge",
+            )
+        parent_ops = frozenset(verified_parent.allowed_operations)
+        parent_tools = frozenset(verified_parent.allowed_tools)
+        parent_recips = frozenset(verified_parent.allowed_recipients)
+        if not allowed_operations.issubset(parent_ops):
+            raise AuthorizationDeniedError(
+                f"Delegated operations exceed verified parent context '{verified_parent.context_id}'",
+                policy_id="m33:root_scope",
+                reason="Cannot self-declare operations beyond verified grant",
+            )
+        if not allowed_tools.issubset(parent_tools):
+            raise AuthorizationDeniedError(
+                f"Delegated tools exceed verified parent context '{verified_parent.context_id}'",
+                policy_id="m33:root_scope",
+                reason="Cannot self-declare tools beyond verified grant",
+            )
+        if allowed_recipients and not allowed_recipients.issubset(parent_recips):
+            raise AuthorizationDeniedError(
+                f"Delegated recipients exceed verified parent context '{verified_parent.context_id}'",
+                policy_id="m33:root_scope",
+                reason="Cannot self-declare recipients beyond verified grant",
+            )
+        root_grant = _VerifiedRootGrant(
+            context_id=verified_parent.context_id,
+            principal_id=verified_parent.principal_id,
+            allowed_operations=parent_ops,
+            allowed_tools=parent_tools,
+            allowed_recipients=parent_recips,
+        )
+        edge = DelegationEdge(
+            edge_id=edge_id,
+            parent_agent=parent_agent,
+            child_agent=child_agent,
+            goal_id=verified_parent.goal_id,
+            allowed_operations=allowed_operations,
+            allowed_tools=allowed_tools,
+            allowed_recipients=allowed_recipients,
+            context_id=verified_child.context_id,
+            parent_context_id=verified_parent.context_id,
+        )
+        return self.graph.add_delegation(edge, verified_root_grant=root_grant)
+
     def revoke_agent_and_descendants(self, agent_id: str) -> list[str]:
         with self._auth_commit_lock:
             revoked_ids = self.graph.revoke_agent_subtree(agent_id)
@@ -440,16 +525,9 @@ class DynamicGoalAuthorizationEngine:
         require_delegation: bool = False,
         now: datetime | None = None,
     ) -> tuple[str, EvaluationOutcome, str]:
-        """Validate authority, goal, policy version, and full delegation chain atomically.
-
-        Linearization guarantee: ``_auth_commit_lock`` serializes this check+simulated-commit
-        against ``revoke_agent_and_descendants()``. Either authorization linearizes wholly
-        before revocation (pre-revocation ALLOW) or revocation linearizes wholly before
-        authorization (post-revocation DENY). Does NOT cancel real external side effects.
-        """
+        """Validate authority, goal, policy version, and full delegation chain atomically."""
         with self._auth_commit_lock:
             try:
-                # 1. Verify HMAC, identity, session, expiry, revocation, and single-use replay
                 verified = self._authority.verify_context(
                     context,
                     principal_id=agent_id,
@@ -457,10 +535,8 @@ class DynamicGoalAuthorizationEngine:
                     consume_if_single_use=True,
                     now=now,
                 )
-                # 2. Check agent revocation
                 if self.graph.is_agent_revoked(agent_id):
                     return "DENY", EvaluationOutcome.DENIED, f"Agent '{agent_id}' is revoked"
-                # 3. Check active goal consistency
                 active_goal = self.get_agent_goal(agent_id)
                 if not active_goal or verified.goal_id != active_goal:
                     return (
@@ -468,7 +544,6 @@ class DynamicGoalAuthorizationEngine:
                         EvaluationOutcome.DENIED,
                         f"Goal mismatch: active='{active_goal}' context='{verified.goal_id}'",
                     )
-                # 4. Check policy version monotonicity
                 with self._lock:
                     issued_ver = self._context_policy_versions.get(verified.context_id)
                     cur_ver = self._policy_version
@@ -478,27 +553,21 @@ class DynamicGoalAuthorizationEngine:
                         EvaluationOutcome.DENIED,
                         f"Stale policy version: issued={issued_ver} current={cur_ver}",
                     )
-                # 5. Full delegation chain + strict context-to-edge binding
                 if require_delegation:
                     edge = self.graph.verify_ancestor_chain(
                         agent_id,
                         operation=operation,
                         tool_name=tool_name,
                         recipient=recipient,
+                        expected_leaf_context_id=verified.context_id,
+                        is_context_revoked=self._is_context_revoked,
                     )
-                    if edge.context_id is None or edge.context_id != verified.context_id:
-                        return (
-                            "DENY",
-                            EvaluationOutcome.DENIED,
-                            "Delegation context binding mismatch (context substitution blocked)",
-                        )
                     if edge.goal_id != active_goal:
                         return (
                             "DENY",
                             EvaluationOutcome.DENIED,
                             "Delegation edge goal does not match active goal",
                         )
-                # 6. Check context operation/tool/recipient scope
                 if (
                     operation not in verified.allowed_operations
                     or tool_name not in verified.allowed_tools
