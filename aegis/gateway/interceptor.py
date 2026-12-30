@@ -1,5 +1,7 @@
 """Canonical Action Gateway — the central fail-closed authorization boundary."""
 
+from typing import Protocol
+
 from aegis.core.action import ActionEnvelope, AuthorizedAction, ExecutionResult
 from aegis.core.auth import (
     AuthenticatedPrincipal,
@@ -36,6 +38,18 @@ from aegis.gateway.dispatcher import ActionDispatcher
 from aegis.gateway.normalizer import ActionNormalizer
 
 
+class ContextVerifierProtocol(Protocol):
+    """Read-only verifier contract (satisfied by local and remote IPC verifiers)."""
+
+    def verify_context(
+        self,
+        context: TrustedAuthorizationContext,
+        *,
+        principal_id: str,
+        session_id: str,
+    ) -> TrustedAuthorizationContext: ...
+
+
 class CanonicalActionGateway:
     """Central security gateway mediating all agent tool requests."""
 
@@ -56,7 +70,7 @@ class CanonicalActionGateway:
         enable_delegation: bool = True,
         enable_risk: bool = True,
         require_task_goal: bool = False,
-        authority: TrustedAuthorizationAuthority | TrustedContextVerifier | None = None,
+        authority: TrustedAuthorizationAuthority | TrustedContextVerifier | ContextVerifierProtocol | None = None,
     ) -> None:
         self._policy = policy_evaluator
         self._dispatcher = dispatcher
