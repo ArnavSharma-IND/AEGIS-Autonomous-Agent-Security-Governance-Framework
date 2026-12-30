@@ -115,3 +115,33 @@ def test_authorization_vs_revocation_both_linearizations() -> None:
     eng.revoke_agent_and_descendants("parent")
     d2, o2, _ = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
     assert d2 == "DENY" and o2 == EvaluationOutcome.DENIED
+
+
+def test_expired_root_and_intermediate_contexts_with_exact_boundary() -> None:
+    from datetime import timedelta
+
+    eng = _engine()
+    for a in ("root", "mid", "leaf"):
+        eng.set_agent_goal(a, "g-life")
+    r_ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="g-life", goal_description="r", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=60)
+    m_ctx = eng.issue_context(principal_id="mid", session_id="s1", goal_id="g-life", goal_description="m", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=20)
+    l_ctx = eng.issue_context(principal_id="leaf", session_id="s1", goal_id="g-life", goal_description="l", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=120)
+    eng.delegate_with_authority(edge_id="e1", parent_context=r_ctx, parent_agent="root", child_agent="mid", session_id="s1", child_context=m_ctx, allowed_operations=_R, allowed_tools=_R_TOOLS)
+    eng.delegate_with_authority(edge_id="e2", parent_context=m_ctx, parent_agent="mid", child_agent="leaf", session_id="s1", child_context=l_ctx, allowed_operations=_R, allowed_tools=_R_TOOLS)
+
+    # Just before intermediate expiry -> ALLOW
+    d_ok, o_ok, _ = eng.authorize_and_execute(context=l_ctx, agent_id="leaf", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True, now=m_ctx.expires_at - timedelta(microseconds=1))
+    assert d_ok == "ALLOW" and o_ok == EvaluationOutcome.ALLOWED_AND_EXECUTED
+
+    # Exactly at intermediate expiry boundary -> DENY
+    d_mid, o_mid, r_mid = eng.authorize_and_execute(context=l_ctx, agent_id="leaf", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True, now=m_ctx.expires_at)
+    assert d_mid == "DENY" and o_mid == EvaluationOutcome.DENIED and "expired" in r_mid.lower()
+
+    # Expired root with valid child -> DENY
+    eng2 = _engine()
+    eng2.set_agent_goal("child", "g-r")
+    r2 = eng2.issue_context(principal_id="root", session_id="s1", goal_id="g-r", goal_description="r", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=10)
+    c2 = eng2.issue_context(principal_id="child", session_id="s1", goal_id="g-r", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=300)
+    eng2.delegate_with_authority(edge_id="e1", parent_context=r2, parent_agent="root", child_agent="child", session_id="s1", child_context=c2, allowed_operations=_R, allowed_tools=_R_TOOLS)
+    d_r, o_r, r_r = eng2.authorize_and_execute(context=c2, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True, now=r2.expires_at)
+    assert d_r == "DENY" and o_r == EvaluationOutcome.DENIED and "expired" in r_r.lower()

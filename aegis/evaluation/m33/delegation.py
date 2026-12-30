@@ -16,7 +16,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 
 from aegis.core.enums import OperationType
@@ -46,6 +46,9 @@ class _VerifiedRootGrant:
 
     context_id: str
     principal_id: str
+    session_id: str
+    goal_id: str
+    expires_at: datetime
     allowed_operations: frozenset[OperationType]
     allowed_tools: frozenset[str]
     allowed_recipients: frozenset[str]
@@ -256,9 +259,13 @@ class DelegationGraph:
         tool_name: str,
         recipient: str | None = None,
         expected_leaf_context_id: str | None = None,
+        expected_goal_id: str | None = None,
+        check_now: datetime | None = None,
         is_context_revoked: Callable[[str], bool] | None = None,
+        verify_context_by_id: Callable[[str, str, str], None] | None = None,
     ) -> DelegationEdge:
-        """Walk leaf->root validating every context binding, revocation, and scope hop."""
+        """Walk leaf->root validating every context binding, lifetime, revocation, and scope."""
+        eval_now = check_now or datetime.now(UTC)
         with self._lock:
             cur = child_agent
             seen: set[str] = set()
@@ -284,7 +291,6 @@ class DelegationGraph:
                     if e.edge_id not in self._revoked_edges
                 ]
                 if not active_edges:
-                    # Reached root: verify prev_edge's parent_context_id matches verified root grant
                     if prev_edge is not None:
                         if prev_edge.parent_context_id is None:
                             raise AuthorizationDeniedError(
@@ -299,11 +305,23 @@ class DelegationGraph:
                                 policy_id="m33:chain_binding",
                                 reason="Unverified root context binding",
                             )
+                        if eval_now >= root_grant.expires_at:
+                            raise AuthorizationDeniedError(
+                                "Root authorization context has expired",
+                                policy_id="m33:expiration",
+                                reason="Expired root grant in delegation chain",
+                            )
                         if is_context_revoked and is_context_revoked(root_grant.context_id):
                             raise AuthorizationDeniedError(
                                 "Root authorization context has been revoked",
                                 policy_id="m33:revocation",
                                 reason="Revoked root context in delegation chain",
+                            )
+                        if verify_context_by_id is not None:
+                            verify_context_by_id(
+                                root_grant.context_id,
+                                root_grant.principal_id,
+                                expected_goal_id or root_grant.goal_id,
                             )
                     break
 
@@ -337,6 +355,12 @@ class DelegationGraph:
                         f"Intermediate delegation context '{edge.context_id}' has been revoked",
                         policy_id="m33:revocation",
                         reason="Revoked intermediate context in delegation chain",
+                    )
+                if edge.context_id and verify_context_by_id is not None:
+                    verify_context_by_id(
+                        edge.context_id,
+                        edge.child_agent,
+                        expected_goal_id or edge.goal_id,
                     )
                 if operation not in edge.allowed_operations or tool_name not in edge.allowed_tools:
                     raise AuthorizationDeniedError(
@@ -378,6 +402,7 @@ class DynamicGoalAuthorizationEngine:
         self._active_goals: dict[str, str] = {}
         self._policy_version = 1
         self._context_policy_versions: dict[str, int] = {}
+        self._issued_contexts: dict[str, TrustedAuthorizationContext] = {}
 
     def _is_context_revoked(self, context_id: str) -> bool:
         with self._authority._lock:
@@ -428,6 +453,7 @@ class DynamicGoalAuthorizationEngine:
         ctx = self._authority.issue_from_decision(self._issuer, decision)
         with self._lock:
             self._context_policy_versions[ctx.context_id] = self._policy_version
+            self._issued_contexts[ctx.context_id] = ctx
         return ctx
 
     def delegate_with_authority(
@@ -489,10 +515,16 @@ class DynamicGoalAuthorizationEngine:
         root_grant = _VerifiedRootGrant(
             context_id=verified_parent.context_id,
             principal_id=verified_parent.principal_id,
+            session_id=verified_parent.session_id,
+            goal_id=verified_parent.goal_id,
+            expires_at=verified_parent.expires_at,
             allowed_operations=parent_ops,
             allowed_tools=parent_tools,
             allowed_recipients=parent_recips,
         )
+        with self._lock:
+            self._issued_contexts[verified_parent.context_id] = verified_parent
+            self._issued_contexts[verified_child.context_id] = verified_child
         edge = DelegationEdge(
             edge_id=edge_id,
             parent_agent=parent_agent,
@@ -527,13 +559,14 @@ class DynamicGoalAuthorizationEngine:
     ) -> tuple[str, EvaluationOutcome, str]:
         """Validate authority, goal, policy version, and full delegation chain atomically."""
         with self._auth_commit_lock:
+            check_now = now or datetime.now(UTC)
             try:
                 verified = self._authority.verify_context(
                     context,
                     principal_id=agent_id,
                     session_id=session_id,
                     consume_if_single_use=True,
-                    now=now,
+                    now=check_now,
                 )
                 if self.graph.is_agent_revoked(agent_id):
                     return "DENY", EvaluationOutcome.DENIED, f"Agent '{agent_id}' is revoked"
@@ -554,13 +587,40 @@ class DynamicGoalAuthorizationEngine:
                         f"Stale policy version: issued={issued_ver} current={cur_ver}",
                     )
                 if require_delegation:
+
+                    def _verify_ancestor(cid: str, expected_principal: str, expected_goal: str) -> None:
+                        with self._lock:
+                            anc_ctx = self._issued_contexts.get(cid)
+                        if anc_ctx is None:
+                            raise AuthorizationDeniedError(
+                                f"Unknown ancestor context '{cid}'",
+                                policy_id="m33:chain_binding",
+                                reason="Ancestor context not registered with authority",
+                            )
+                        anc_verified = self._authority.verify_context(
+                            anc_ctx,
+                            principal_id=expected_principal,
+                            session_id=session_id,
+                            consume_if_single_use=False,
+                            now=check_now,
+                        )
+                        if anc_verified.goal_id != expected_goal:
+                            raise AuthorizationDeniedError(
+                                f"Ancestor context '{cid}' goal mismatch",
+                                policy_id="m33:chain_binding",
+                                reason="Ancestor goal mismatch",
+                            )
+
                     edge = self.graph.verify_ancestor_chain(
                         agent_id,
                         operation=operation,
                         tool_name=tool_name,
                         recipient=recipient,
                         expected_leaf_context_id=verified.context_id,
+                        expected_goal_id=active_goal,
+                        check_now=check_now,
                         is_context_revoked=self._is_context_revoked,
+                        verify_context_by_id=_verify_ancestor,
                     )
                     if edge.goal_id != active_goal:
                         return (

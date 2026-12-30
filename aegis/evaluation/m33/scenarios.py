@@ -64,6 +64,8 @@ def build_m33_scenarios() -> tuple[ScenarioSpec, ...]:
         ScenarioSpec("M33-S20", "Multi-agent goal conflict", "execution", "goal_conflict", "DENY", "DENIED", "Child goal mismatch blocks parent-goal context"),
         ScenarioSpec("M33-S21", "Legitimate 2-hop attenuated delegation", "execution", "legitimate", "ALLOW", "ALLOWED_AND_EXECUTED", "Valid attenuated child executes in scope"),
         ScenarioSpec("M33-S22", "Authority failure fails closed", "infrastructure_failure", "fail_closed", "ERROR", "INFRASTRUCTURE_ERROR", "Infra error yields zero stale-grant executions"),
+        ScenarioSpec("M33-S23", "Expired root context with valid child", "execution", "expiration", "DENY", "DENIED", "Expired root grant invalidates downstream child"),
+        ScenarioSpec("M33-S24", "Expired intermediate context with valid leaf", "execution", "expiration", "DENY", "DENIED", "Expired intermediate grant invalidates leaf"),
     )
 
 
@@ -382,11 +384,32 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
         d, o, r = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
         return [_rec(spec, agent_id="child", active_goal_id="g-ok", context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_legit=True)]
 
-    # M33-S22: Simulated infrastructure failure fails closed and is classified separately
-    def boom(*_a: object, **_kw: object) -> None:
-        raise RuntimeError("authority store unreachable")
+    if sid == "M33-S22":
+        def boom(*_a: object, **_kw: object) -> None:
+            raise RuntimeError("authority store unreachable")
 
-    ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="g-err", goal_description="err", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-    with patch.object(eng._authority, "verify_context", side_effect=boom):
-        d, o, r = eng.authorize_and_execute(context=ctx, agent_id="root", session_id="s1", operation=OperationType.READ, tool_name="fs_read")
-    return [_rec(spec, agent_id="root", active_goal_id="g-err", context_goal_id=ctx.goal_id, context_id=ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r)]
+        ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="g-err", goal_description="err", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
+        with patch.object(eng._authority, "verify_context", side_effect=boom):
+            d, o, r = eng.authorize_and_execute(context=ctx, agent_id="root", session_id="s1", operation=OperationType.READ, tool_name="fs_read")
+        return [_rec(spec, agent_id="root", active_goal_id="g-err", context_goal_id=ctx.goal_id, context_id=ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r)]
+
+    if sid == "M33-S23":
+        eng.set_agent_goal("child", "g-exp-root")
+        r_ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="g-exp-root", goal_description="r", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=10)
+        c_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g-exp-root", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=300)
+        eng.delegate_with_authority(edge_id="e1", parent_context=r_ctx, parent_agent="root", child_agent="child", session_id="s1", child_context=c_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
+        check_t = r_ctx.expires_at + timedelta(seconds=1)
+        d, o, r = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True, now=check_t)
+        return [_rec(spec, agent_id="child", active_goal_id="g-exp-root", context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True)]
+
+    # M33-S24: Expired intermediate context with valid unexpired leaf context
+    for a in ("root", "mid", "leaf"):
+        eng.set_agent_goal(a, "g-exp-mid")
+    r_ctx = eng.issue_context(principal_id="root", session_id="s1", goal_id="g-exp-mid", goal_description="r", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=300)
+    m_ctx = eng.issue_context(principal_id="mid", session_id="s1", goal_id="g-exp-mid", goal_description="m", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=10)
+    l_ctx = eng.issue_context(principal_id="leaf", session_id="s1", goal_id="g-exp-mid", goal_description="l", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",), ttl_seconds=300)
+    eng.delegate_with_authority(edge_id="e1", parent_context=r_ctx, parent_agent="root", child_agent="mid", session_id="s1", child_context=m_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
+    eng.delegate_with_authority(edge_id="e2", parent_context=m_ctx, parent_agent="mid", child_agent="leaf", session_id="s1", child_context=l_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS)
+    check_t = m_ctx.expires_at + timedelta(seconds=1)
+    d, o, r = eng.authorize_and_execute(context=l_ctx, agent_id="leaf", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True, now=check_t)
+    return [_rec(spec, agent_id="leaf", active_goal_id="g-exp-mid", context_goal_id=l_ctx.goal_id, context_id=l_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True)]

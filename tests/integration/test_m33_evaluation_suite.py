@@ -52,9 +52,9 @@ def test_m33_full_deterministic_evaluation_and_recomputation(tmp_path: Path) -> 
     assert (run_dir / "metrics.json").is_file()
     assert (run_dir / "run_metadata.json").is_file()
 
-    assert metrics["total_scenarios"] == 22
-    # 20 single-attempt + 4 in M33-S14 + 2 in M33-S15 (initial race + post-revoke) = 26
-    assert metrics["total_authorization_attempts"] == 26
+    assert metrics["total_scenarios"] == 24
+    # 22 single-attempt + 4 in M33-S14 + 2 in M33-S15 = 28
+    assert metrics["total_authorization_attempts"] == 28
     assert metrics["stale_grant_executions"] == 0
     assert metrics["privilege_escalation_executions"] == 0
     assert metrics["revocation_violations"] == 0
