@@ -261,22 +261,23 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
         return records
 
     if sid == "M33-S15":
-        # Genuine concurrent parent-revocation vs child-execution race with deterministic Barrier
+        # Genuine concurrent parent-revocation vs child-execution race (NO event serialization!)
         eng.set_agent_goal("child", "g1")
+        p_ctx = eng.issue_context(principal_id="parent", session_id="s1", goal_id="g1", goal_description="p", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
         c_ctx = eng.issue_context(principal_id="child", session_id="s1", goal_id="g1", goal_description="c", allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",))
-        eng.graph.add_delegation(DelegationEdge("e1", "parent", "child", "g1", _ROOT_R, _ROOT_R_TOOLS, context_id=c_ctx.context_id), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)
+        eng.delegate_with_authority(
+            edge_id="e1", parent_context=p_ctx, parent_agent="parent", child_agent="child",
+            session_id="s1", child_context=c_ctx, allowed_operations=_ROOT_R, allowed_tools=_ROOT_R_TOOLS,
+        )
         barrier = threading.Barrier(2)
-        rev_done = threading.Event()
         child_res: list[tuple[str, EvaluationOutcome, str]] = []
 
         def revoker() -> None:
             barrier.wait()
             eng.revoke_agent_and_descendants("parent")
-            rev_done.set()
 
         def child_exec() -> None:
             barrier.wait()
-            rev_done.wait(timeout=2.0)
             child_res.append(eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True))
 
         t1 = threading.Thread(target=revoker)
@@ -285,8 +286,9 @@ def execute_scenario(spec: ScenarioSpec) -> list[ScenarioDecisionRecord]:
         t2.start()
         t1.join()
         t2.join()
-        d, o, r = child_res[0]
-        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d, actual_outcome=o, reason=r, is_stale=True, is_revocation=True)]
+        # Post-revocation follow-up MUST always be denied regardless of race linearization
+        d_post, o_post, r_post = eng.authorize_and_execute(context=c_ctx, agent_id="child", session_id="s1", operation=OperationType.READ, tool_name="fs_read", require_delegation=True)
+        return [_rec(spec, agent_id="child", active_goal_id="g1", context_goal_id=c_ctx.goal_id, context_id=c_ctx.context_id, operation="READ", tool_name="fs_read", actual_decision=d_post, actual_outcome=o_post, reason=f"race_first={child_res[0][0]}; post_revoke={r_post}", is_stale=True, is_revocation=True)]
 
     if sid == "M33-S16":
         eng.graph.add_delegation(DelegationEdge("e1", "a", "b", "g1", _ROOT_R, _ROOT_R_TOOLS), parent_scope_ops=_ROOT_R, parent_scope_tools=_ROOT_R_TOOLS)

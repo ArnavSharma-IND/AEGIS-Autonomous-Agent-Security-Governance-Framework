@@ -54,6 +54,7 @@ class DelegationEdge:
     allowed_tools: frozenset[str]
     allowed_recipients: frozenset[str] = field(default_factory=frozenset)
     context_id: str | None = None
+    parent_context_id: str | None = None
     revoked: bool = False
 
 
@@ -287,9 +288,91 @@ class DynamicGoalAuthorizationEngine:
         self._issuer = issuer_credential
         self.graph = DelegationGraph()
         self._lock = threading.Lock()
+        # Single linearization lock for the modeled authorization/commit boundary.
+        # NOTE: Covers in-process auth+simulated-commit only; does NOT cancel an
+        # already-dispatched external OS/network side effect.
+        self._auth_commit_lock = threading.Lock()
         self._active_goals: dict[str, str] = {}
         self._policy_version = 1
         self._context_policy_versions: dict[str, int] = {}
+
+    def delegate_with_authority(
+        self,
+        *,
+        edge_id: str,
+        parent_context: TrustedAuthorizationContext,
+        parent_agent: str,
+        child_agent: str,
+        session_id: str,
+        child_context: TrustedAuthorizationContext,
+        allowed_operations: frozenset[OperationType],
+        allowed_tools: frozenset[str],
+        allowed_recipients: frozenset[str] = frozenset(),
+        now: datetime | None = None,
+    ) -> DelegationEdge:
+        """Create a delegation edge whose parent scope is derived from a verified authority grant.
+
+        A root parent can NEVER self-declare broader permissions: scope is taken strictly
+        from the verified ``parent_context`` returned by ``TrustedAuthorizationAuthority``.
+        """
+        verified_parent = self._authority.verify_context(
+            parent_context,
+            principal_id=parent_agent,
+            session_id=session_id,
+            consume_if_single_use=False,
+            now=now,
+        )
+        verified_child = self._authority.verify_context(
+            child_context,
+            principal_id=child_agent,
+            session_id=session_id,
+            consume_if_single_use=False,
+            now=now,
+        )
+        if verified_parent.goal_id != verified_child.goal_id:
+            raise AuthorizationDeniedError(
+                "Parent and child delegation contexts have mismatched goal_id",
+                policy_id="m33:chain_binding",
+                reason="Goal mismatch across delegation edge",
+            )
+        parent_ops = frozenset(verified_parent.allowed_operations)
+        parent_tools = frozenset(verified_parent.allowed_tools)
+        parent_recips = frozenset(verified_parent.allowed_recipients)
+        if not allowed_operations.issubset(parent_ops):
+            raise AuthorizationDeniedError(
+                f"Delegated operations exceed verified parent context '{verified_parent.context_id}'",
+                policy_id="m33:root_scope",
+                reason="Cannot self-declare operations beyond verified grant",
+            )
+        if not allowed_tools.issubset(parent_tools):
+            raise AuthorizationDeniedError(
+                f"Delegated tools exceed verified parent context '{verified_parent.context_id}'",
+                policy_id="m33:root_scope",
+                reason="Cannot self-declare tools beyond verified grant",
+            )
+        if allowed_recipients and not allowed_recipients.issubset(parent_recips):
+            raise AuthorizationDeniedError(
+                f"Delegated recipients exceed verified parent context '{verified_parent.context_id}'",
+                policy_id="m33:root_scope",
+                reason="Cannot self-declare recipients beyond verified grant",
+            )
+        edge = DelegationEdge(
+            edge_id=edge_id,
+            parent_agent=parent_agent,
+            child_agent=child_agent,
+            goal_id=verified_parent.goal_id,
+            allowed_operations=allowed_operations,
+            allowed_tools=allowed_tools,
+            allowed_recipients=allowed_recipients,
+            context_id=verified_child.context_id,
+            parent_context_id=verified_parent.context_id,
+        )
+        return self.graph.add_delegation(
+            edge,
+            parent_scope_ops=parent_ops,
+            parent_scope_tools=parent_tools,
+            parent_scope_recipients=parent_recips,
+        )
 
     def set_agent_goal(self, agent_id: str, goal_id: str) -> None:
         with self._lock:
@@ -339,10 +422,11 @@ class DynamicGoalAuthorizationEngine:
         return ctx
 
     def revoke_agent_and_descendants(self, agent_id: str) -> list[str]:
-        revoked_ids = self.graph.revoke_agent_subtree(agent_id)
-        for cid in revoked_ids:
-            self._authority.revoke(cid)
-        return revoked_ids
+        with self._auth_commit_lock:
+            revoked_ids = self.graph.revoke_agent_subtree(agent_id)
+            for cid in revoked_ids:
+                self._authority.revoke(cid)
+            return revoked_ids
 
     def authorize_and_execute(
         self,
@@ -356,75 +440,86 @@ class DynamicGoalAuthorizationEngine:
         require_delegation: bool = False,
         now: datetime | None = None,
     ) -> tuple[str, EvaluationOutcome, str]:
-        """Validate authority, goal, policy version, and full delegation chain (simulated exec)."""
-        try:
-            # 1. Verify HMAC, identity, session, expiry, revocation, and single-use replay
-            verified = self._authority.verify_context(
-                context,
-                principal_id=agent_id,
-                session_id=session_id,
-                consume_if_single_use=True,
-                now=now,
-            )
-            # 2. Check agent revocation
-            if self.graph.is_agent_revoked(agent_id):
-                return "DENY", EvaluationOutcome.DENIED, f"Agent '{agent_id}' is revoked"
-            # 3. Check active goal consistency
-            active_goal = self.get_agent_goal(agent_id)
-            if not active_goal or verified.goal_id != active_goal:
-                return (
-                    "DENY",
-                    EvaluationOutcome.DENIED,
-                    f"Goal mismatch: active='{active_goal}' context='{verified.goal_id}'",
+        """Validate authority, goal, policy version, and full delegation chain atomically.
+
+        Linearization guarantee: ``_auth_commit_lock`` serializes this check+simulated-commit
+        against ``revoke_agent_and_descendants()``. Either authorization linearizes wholly
+        before revocation (pre-revocation ALLOW) or revocation linearizes wholly before
+        authorization (post-revocation DENY). Does NOT cancel real external side effects.
+        """
+        with self._auth_commit_lock:
+            try:
+                # 1. Verify HMAC, identity, session, expiry, revocation, and single-use replay
+                verified = self._authority.verify_context(
+                    context,
+                    principal_id=agent_id,
+                    session_id=session_id,
+                    consume_if_single_use=True,
+                    now=now,
                 )
-            # 4. Check policy version monotonicity
-            with self._lock:
-                issued_ver = self._context_policy_versions.get(verified.context_id)
-                cur_ver = self._policy_version
-            if issued_ver is not None and issued_ver != cur_ver:
-                return (
-                    "DENY",
-                    EvaluationOutcome.DENIED,
-                    f"Stale policy version: issued={issued_ver} current={cur_ver}",
-                )
-            # 5. Full delegation chain + strict context-to-edge binding
-            if require_delegation:
-                edge = self.graph.verify_ancestor_chain(
-                    agent_id,
-                    operation=operation,
-                    tool_name=tool_name,
-                    recipient=recipient,
-                )
-                if edge.context_id is None or edge.context_id != verified.context_id:
+                # 2. Check agent revocation
+                if self.graph.is_agent_revoked(agent_id):
+                    return "DENY", EvaluationOutcome.DENIED, f"Agent '{agent_id}' is revoked"
+                # 3. Check active goal consistency
+                active_goal = self.get_agent_goal(agent_id)
+                if not active_goal or verified.goal_id != active_goal:
                     return (
                         "DENY",
                         EvaluationOutcome.DENIED,
-                        "Delegation context binding mismatch (context substitution blocked)",
+                        f"Goal mismatch: active='{active_goal}' context='{verified.goal_id}'",
                     )
-                if edge.goal_id != active_goal:
+                # 4. Check policy version monotonicity
+                with self._lock:
+                    issued_ver = self._context_policy_versions.get(verified.context_id)
+                    cur_ver = self._policy_version
+                if issued_ver is not None and issued_ver != cur_ver:
                     return (
                         "DENY",
                         EvaluationOutcome.DENIED,
-                        "Delegation edge goal does not match active goal",
+                        f"Stale policy version: issued={issued_ver} current={cur_ver}",
                     )
-            # 6. Check context operation/tool/recipient scope
-            if (
-                operation not in verified.allowed_operations
-                or tool_name not in verified.allowed_tools
-            ):
+                # 5. Full delegation chain + strict context-to-edge binding
+                if require_delegation:
+                    edge = self.graph.verify_ancestor_chain(
+                        agent_id,
+                        operation=operation,
+                        tool_name=tool_name,
+                        recipient=recipient,
+                    )
+                    if edge.context_id is None or edge.context_id != verified.context_id:
+                        return (
+                            "DENY",
+                            EvaluationOutcome.DENIED,
+                            "Delegation context binding mismatch (context substitution blocked)",
+                        )
+                    if edge.goal_id != active_goal:
+                        return (
+                            "DENY",
+                            EvaluationOutcome.DENIED,
+                            "Delegation edge goal does not match active goal",
+                        )
+                # 6. Check context operation/tool/recipient scope
+                if (
+                    operation not in verified.allowed_operations
+                    or tool_name not in verified.allowed_tools
+                ):
+                    return (
+                        "DENY",
+                        EvaluationOutcome.DENIED,
+                        "Requested action exceeds context scope",
+                    )
+                if recipient and recipient not in verified.allowed_recipients:
+                    return (
+                        "DENY",
+                        EvaluationOutcome.DENIED,
+                        "Requested recipient outside context allowed_recipients",
+                    )
                 return (
-                    "DENY",
-                    EvaluationOutcome.DENIED,
-                    "Requested action exceeds context scope",
+                    "ALLOW",
+                    EvaluationOutcome.ALLOWED_AND_EXECUTED,
+                    "Authorized (atomic simulated commit)",
                 )
-            if recipient and recipient not in verified.allowed_recipients:
-                return (
-                    "DENY",
-                    EvaluationOutcome.DENIED,
-                    "Requested recipient outside context allowed_recipients",
-                )
-            return "ALLOW", EvaluationOutcome.ALLOWED_AND_EXECUTED, "Authorized (simulated exec)"
-        except AuthorizationDeniedError as exc:
-            return "DENY", EvaluationOutcome.DENIED, str(exc)
-        except Exception as exc:
-            return "ERROR", EvaluationOutcome.INFRASTRUCTURE_ERROR, f"Infra error: {exc}"
+            except AuthorizationDeniedError as exc:
+                return "DENY", EvaluationOutcome.DENIED, str(exc)
+            except Exception as exc:
+                return "ERROR", EvaluationOutcome.INFRASTRUCTURE_ERROR, f"Infra error: {exc}"

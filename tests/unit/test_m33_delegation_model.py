@@ -134,3 +134,70 @@ def test_goal_change_and_policy_bump_invalidate_existing_context() -> None:
         context=ctx, agent_id="agent", session_id="s1", operation=OperationType.READ, tool_name="fs_read"
     )
     assert d2 == "DENY" and o2 == EvaluationOutcome.DENIED and "Stale policy version" in r2
+
+
+def test_delegate_with_authority_rejects_fabricated_revoked_and_insufficient_root() -> None:
+    eng = _engine()
+    eng.set_agent_goal("child", "g1")
+    root_ctx = eng.issue_context(
+        principal_id="root", session_id="s1", goal_id="g1", goal_description="read only",
+        allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",),
+    )
+    child_ctx = eng.issue_context(
+        principal_id="child", session_id="s1", goal_id="g1", goal_description="child",
+        allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",),
+    )
+    # 1. Forged signature on root context rejected
+    forged_root = root_ctx.model_copy(update={"signature": "0" * 64})
+    with pytest.raises(AuthorizationDeniedError, match="signature"):
+        eng.delegate_with_authority(
+            edge_id="e-forged", parent_context=forged_root, parent_agent="root",
+            child_agent="child", session_id="s1", child_context=child_ctx,
+            allowed_operations=_R, allowed_tools=_R_TOOLS,
+        )
+    # 2. Insufficient root context cannot self-declare WRITE
+    with pytest.raises(AuthorizationDeniedError, match="exceed verified parent context"):
+        eng.delegate_with_authority(
+            edge_id="e-broad", parent_context=root_ctx, parent_agent="root",
+            child_agent="child", session_id="s1", child_context=child_ctx,
+            allowed_operations=_RW, allowed_tools=_RW_TOOLS,
+        )
+    # 3. Revoked root context rejected
+    eng._authority.revoke(root_ctx.context_id)
+    with pytest.raises(AuthorizationDeniedError, match="revoked"):
+        eng.delegate_with_authority(
+            edge_id="e-rev", parent_context=root_ctx, parent_agent="root",
+            child_agent="child", session_id="s1", child_context=child_ctx,
+            allowed_operations=_R, allowed_tools=_R_TOOLS,
+        )
+
+
+def test_authorization_vs_revocation_both_linearizations() -> None:
+    eng = _engine()
+    eng.set_agent_goal("child", "g1")
+    p_ctx = eng.issue_context(
+        principal_id="parent", session_id="s1", goal_id="g1", goal_description="p",
+        allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",),
+    )
+    c_ctx = eng.issue_context(
+        principal_id="child", session_id="s1", goal_id="g1", goal_description="c",
+        allowed_operations=(OperationType.READ,), allowed_tools=("fs_read",),
+    )
+    edge = eng.delegate_with_authority(
+        edge_id="e-lin", parent_context=p_ctx, parent_agent="parent", child_agent="child",
+        session_id="s1", child_context=c_ctx, allowed_operations=_R, allowed_tools=_R_TOOLS,
+    )
+    assert edge.parent_context_id == p_ctx.context_id
+    # Linearization 1: authorize before revoke -> ALLOW
+    d1, o1, _ = eng.authorize_and_execute(
+        context=c_ctx, agent_id="child", session_id="s1",
+        operation=OperationType.READ, tool_name="fs_read", require_delegation=True,
+    )
+    assert d1 == "ALLOW" and o1 == EvaluationOutcome.ALLOWED_AND_EXECUTED
+    # Linearization 2: revoke before authorize -> DENY
+    eng.revoke_agent_and_descendants("parent")
+    d2, o2, _ = eng.authorize_and_execute(
+        context=c_ctx, agent_id="child", session_id="s1",
+        operation=OperationType.READ, tool_name="fs_read", require_delegation=True,
+    )
+    assert d2 == "DENY" and o2 == EvaluationOutcome.DENIED
