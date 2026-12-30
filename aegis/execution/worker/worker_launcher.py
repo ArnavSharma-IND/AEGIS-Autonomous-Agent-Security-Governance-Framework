@@ -154,10 +154,15 @@ class SubprocessWorkerLauncher:
     def _run_in_docker(
         self,
         req: WorkerExecutionRequest,
+        secret: bytes,
         payload: str,
         t0: float,
     ) -> WorkerExecutionResponse:
-        """Execute a signed WorkerExecutionRequest inside DockerSandboxRunner (fail-closed)."""
+        """Execute a signed WorkerExecutionRequest inside DockerSandboxRunner (fail-closed).
+
+        Transfers the ephemeral per-launch HMAC secret over the private container stdin
+        pipe as a 4-byte length-prefixed binary frame (never via argv, env, disk, or logs).
+        """
         if not self._config.docker_image:
             raise ExecutionBoundaryError(
                 "execution_backend='docker' requires docker_image to be configured (fail-closed)"
@@ -176,6 +181,9 @@ class SubprocessWorkerLauncher:
             max_output_bytes=self._config.max_response_bytes,
             writable_workspace=True,
         )
+        frame = len(secret).to_bytes(4, byteorder="big", signed=False) + secret + payload.encode(
+            "utf-8"
+        )
         runner = DockerSandboxRunner(docker_cfg)
         result = runner.run(
             [
@@ -184,8 +192,9 @@ class SubprocessWorkerLauncher:
                 "aegis.execution.worker.subprocess_worker",
                 "--launch-id",
                 req.launch_id,
+                "--secret-stdin-frame",
             ],
-            stdin_payload=payload,
+            stdin_payload=frame,
         )
         dur_ms = round((time.perf_counter() - t0) * 1000.0, 4)
         if result.timed_out:
@@ -242,7 +251,10 @@ class SubprocessWorkerLauncher:
             )
 
         if self._config.execution_backend == "docker":
-            return self._run_in_docker(req, payload, time.perf_counter())
+            try:
+                return self._run_in_docker(req, secret, payload, time.perf_counter())
+            finally:
+                secret = b""
 
         r_fd: int | None = None
         w_fd: int | None = None

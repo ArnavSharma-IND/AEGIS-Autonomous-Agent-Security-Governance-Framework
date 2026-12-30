@@ -198,7 +198,7 @@ class DockerSandboxRunner:
         self,
         command: list[str],
         *,
-        stdin_payload: str | None = None,
+        stdin_payload: bytes | str | None = None,
     ) -> DockerExecutionResult:
         if not docker_available():
             raise ExecutionBoundaryError(
@@ -221,8 +221,13 @@ class DockerSandboxRunner:
 
         try:
             if stdin_payload is not None and proc.stdin is not None:
+                raw_bytes = (
+                    stdin_payload
+                    if isinstance(stdin_payload, bytes)
+                    else stdin_payload.encode("utf-8")
+                )
                 try:
-                    proc.stdin.write(stdin_payload.encode("utf-8"))
+                    proc.stdin.write(raw_bytes)
                     proc.stdin.flush()
                 except BrokenPipeError:
                     pass

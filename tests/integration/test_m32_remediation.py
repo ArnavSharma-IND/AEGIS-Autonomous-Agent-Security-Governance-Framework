@@ -145,12 +145,12 @@ def test_terminate_process_group_polls_killpg_and_escalates_to_sigkill() -> None
         patch("aegis.execution.worker.process_control.os.getpgrp", lambda: 99999, create=True),
         patch("aegis.execution.worker.process_control.signal.SIGKILL", sigkill, create=True),
     ):
-        ok = terminate_process_group(12345, grace_seconds=0.06)
+        ok = terminate_process_group(12345, grace_seconds=0.06, verify_seconds=0.05)
 
-    assert ok is True
+    assert ok is False  # group never disappeared, so cleanup MUST NOT claim success
     assert calls[0] == (12345, signal.SIGTERM)
     assert any(sig == 0 for _, sig in calls)
-    assert calls[-1] == (12345, sigkill)
+    assert (12345, sigkill) in calls
 
 
 def test_terminate_process_group_rejects_invalid_and_self_pgid() -> None:
@@ -245,12 +245,15 @@ def test_launcher_docker_backend_preserves_correlation_and_surfaces_cleanup_fail
         self: DockerSandboxRunner,
         command: list[str],
         *,
-        stdin_payload: str | None = None,
+        stdin_payload: bytes | str | None = None,
     ) -> DockerExecutionResult:
-        assert stdin_payload is not None
+        assert isinstance(stdin_payload, bytes)
         import json
 
-        req = json.loads(stdin_payload)
+        sec_len = int.from_bytes(stdin_payload[:4], "big")
+        assert sec_len == 32
+        req_json = stdin_payload[4 + sec_len :].decode("utf-8")
+        req = json.loads(req_json)
         resp = WorkerExecutionResponse(
             protocol_version=WORKER_PROTOCOL_VERSION,
             execution_id=req["execution_id"],

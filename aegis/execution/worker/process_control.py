@@ -251,13 +251,19 @@ class WindowsJobObject:
         self.close()
 
 
-def terminate_process_group(pgid: int, *, grace_seconds: float = 0.5) -> bool:
-    """Terminate a POSIX process group with SIGTERM -> grace -> SIGKILL.
+def terminate_process_group(
+    pgid: int,
+    *,
+    grace_seconds: float = 0.5,
+    verify_seconds: float = 0.5,
+) -> bool:
+    """Terminate a POSIX process group with SIGTERM -> grace -> SIGKILL -> verify gone.
 
     Polls ``os.killpg(pgid, 0)`` rather than ``os.kill(pgid, 0)`` so surviving
     descendants keep the cleanup loop active even after the group leader exits.
-    Returns True if the group is gone after cleanup, False if signaling was
-    denied or unsupported. Refuses invalid PGIDs or the caller's own group.
+    After ``SIGKILL``, polls again up to ``verify_seconds`` to confirm the group
+    has actually disappeared. Returns ``True`` only when disappearance is confirmed;
+    returns ``False`` on invalid/self PGID, ``PermissionError``, or verification timeout.
     """
     if os.name == "nt":
         return True
@@ -289,4 +295,15 @@ def terminate_process_group(pgid: int, *, grace_seconds: float = 0.5) -> bool:
         return True
     except PermissionError:
         return False
-    return True
+    # Post-SIGKILL disappearance verification (do not assume delivery == exit)
+    verify_deadline = time.monotonic() + max(0.0, verify_seconds)
+    while True:
+        try:
+            killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+        if time.monotonic() >= verify_deadline:
+            return False
+        time.sleep(0.05)
