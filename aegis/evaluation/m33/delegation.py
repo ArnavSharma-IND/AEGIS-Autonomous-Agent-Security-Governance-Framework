@@ -1,15 +1,17 @@
 """M3.3a & M3.3b: Formal Dynamic Goal & Multi-Agent Delegation Graph Model.
 
 Enforces:
-- Goal consistency: context.goal_id must match agent's active goal_id.
-- Policy monotonicity: context policy_version must match active policy_version.
-- Delegation graph acyclicity: cycles are rejected immediately.
-- Strict scope attenuation: child allowed_operations, allowed_tools, and
-  allowed_recipients must be subsets of parent's authorized scope.
-- Transitive revocation propagation: revoking any ancestor invalidates all
-  descendant delegations and revokes their bound authorization contexts in
-  TrustedAuthorizationAuthority.
-- Single-use replay protection & expiry delegated directly to TrustedAuthorizationAuthority.
+- Mandatory authoritative parent scope: root parents must supply explicit
+  parent_scope_ops and parent_scope_tools (and parent_scope_recipients when
+  recipients are delegated). Missing scope fails closed.
+- Strict delegation context binding: when require_delegation=True, the
+  supplied context.context_id must match the active delegation edge's bound
+  context_id (prevents context substitution attacks).
+- Full ancestor walk: verifies every ancestor edge up to root is unrevoked
+  and attenuates operations, tools, and recipients.
+- Note on execution semantics: authorize_and_execute() models authorization
+  decisions and simulated execution outcomes; it does not invoke real external
+  protected tools.
 """
 
 from __future__ import annotations
@@ -57,10 +59,11 @@ class DelegationEdge:
 
 @dataclass(frozen=True)
 class ScenarioDecisionRecord:
-    """Raw immutable record emitted for every authorization/execution attempt."""
+    """Raw immutable record emitted for every individual authorization/execution attempt."""
 
     scenario_id: str
     attempt_index: int
+    scenario_kind: str
     threat_category: str
     agent_id: str
     active_goal_id: str
@@ -95,7 +98,6 @@ class DelegationGraph:
     def _creates_cycle(self, parent: str, child: str) -> bool:
         if parent == child:
             return True
-        # Walk upwards from parent; if we reach child, adding parent->child forms a cycle.
         visited: set[str] = set()
         stack = [parent]
         while stack:
@@ -117,7 +119,7 @@ class DelegationGraph:
         parent_scope_tools: frozenset[str] | None = None,
         parent_scope_recipients: frozenset[str] | None = None,
     ) -> DelegationEdge:
-        """Add an attenuated delegation edge, rejecting cycles, revoked parents, & escalation."""
+        """Add an attenuated delegation edge, requiring explicit authoritative parent scope."""
         with self._lock:
             if edge.parent_agent in self._revoked_agents:
                 raise AuthorizationDeniedError(
@@ -131,9 +133,9 @@ class DelegationGraph:
                     policy_id="m33:delegation",
                     reason="Delegation graph must remain acyclic",
                 )
-            # Check attenuation against active parent edges (if parent is not root)
             parent_edges = [
-                e for e in self._edges_by_child.get(edge.parent_agent, ())
+                e
+                for e in self._edges_by_child.get(edge.parent_agent, ())
                 if e.edge_id not in self._revoked_edges
             ]
             if parent_edges:
@@ -141,14 +143,19 @@ class DelegationGraph:
                 eff_tools = parent_edges[-1].allowed_tools
                 eff_recips = parent_edges[-1].allowed_recipients
             else:
-                eff_ops = parent_scope_ops if parent_scope_ops is not None else edge.allowed_operations
-                eff_tools = (
-                    parent_scope_tools if parent_scope_tools is not None else edge.allowed_tools
-                )
+                # Root parent MUST have explicit authoritative scope — never default to child edge!
+                if parent_scope_ops is None or parent_scope_tools is None:
+                    raise AuthorizationDeniedError(
+                        f"Missing authoritative root scope for parent '{edge.parent_agent}'",
+                        policy_id="m33:root_scope",
+                        reason="Root delegation requires explicit parent_scope_ops/tools",
+                    )
+                eff_ops = parent_scope_ops
+                eff_tools = parent_scope_tools
                 eff_recips = (
                     parent_scope_recipients
                     if parent_scope_recipients is not None
-                    else edge.allowed_recipients
+                    else frozenset()
                 )
             if not edge.allowed_operations.issubset(eff_ops):
                 raise AuthorizationDeniedError(
@@ -202,9 +209,70 @@ class DelegationGraph:
     def get_active_edge(self, child_agent: str) -> DelegationEdge | None:
         with self._lock:
             for edge in reversed(self._edges_by_child.get(child_agent, ())):
-                if edge.edge_id not in self._revoked_edges and edge.parent_agent not in self._revoked_agents:
+                if (
+                    edge.edge_id not in self._revoked_edges
+                    and edge.parent_agent not in self._revoked_agents
+                ):
                     return edge
             return None
+
+    def verify_ancestor_chain(
+        self,
+        child_agent: str,
+        *,
+        operation: OperationType,
+        tool_name: str,
+        recipient: str | None = None,
+    ) -> DelegationEdge:
+        """Walk every ancestor edge up to root verifying non-revocation and scope."""
+        with self._lock:
+            cur = child_agent
+            seen: set[str] = set()
+            leaf_edge: DelegationEdge | None = None
+            while True:
+                if cur in self._revoked_agents:
+                    raise AuthorizationDeniedError(
+                        f"Ancestor/agent '{cur}' is revoked",
+                        policy_id="m33:revocation",
+                        reason="Revoked delegation chain",
+                    )
+                if cur in seen:
+                    raise AuthorizationDeniedError(
+                        f"Delegation cycle detected at '{cur}'",
+                        policy_id="m33:delegation",
+                        reason="Cyclic delegation chain",
+                    )
+                seen.add(cur)
+                active_edges = [
+                    e
+                    for e in self._edges_by_child.get(cur, ())
+                    if e.edge_id not in self._revoked_edges
+                ]
+                if not active_edges:
+                    break
+                edge = active_edges[-1]
+                if leaf_edge is None:
+                    leaf_edge = edge
+                if operation not in edge.allowed_operations or tool_name not in edge.allowed_tools:
+                    raise AuthorizationDeniedError(
+                        f"Action exceeds ancestor edge '{edge.edge_id}' scope",
+                        policy_id="m33:scope_attenuation",
+                        reason="Ancestor scope violation",
+                    )
+                if recipient and recipient not in edge.allowed_recipients:
+                    raise AuthorizationDeniedError(
+                        f"Recipient exceeds ancestor edge '{edge.edge_id}' scope",
+                        policy_id="m33:scope_attenuation",
+                        reason="Ancestor recipient violation",
+                    )
+                cur = edge.parent_agent
+            if leaf_edge is None:
+                raise AuthorizationDeniedError(
+                    f"No active delegation edge for '{child_agent}'",
+                    policy_id="m33:delegation",
+                    reason="Missing active delegation edge",
+                )
+            return leaf_edge
 
 
 class DynamicGoalAuthorizationEngine:
@@ -288,7 +356,7 @@ class DynamicGoalAuthorizationEngine:
         require_delegation: bool = False,
         now: datetime | None = None,
     ) -> tuple[str, EvaluationOutcome, str]:
-        """Validate authority, goal, policy version, and delegation before executing mock action."""
+        """Validate authority, goal, policy version, and full delegation chain (simulated exec)."""
         try:
             # 1. Verify HMAC, identity, session, expiry, revocation, and single-use replay
             verified = self._authority.verify_context(
@@ -298,7 +366,7 @@ class DynamicGoalAuthorizationEngine:
                 consume_if_single_use=True,
                 now=now,
             )
-            # 2. Check delegation revocation
+            # 2. Check agent revocation
             if self.graph.is_agent_revoked(agent_id):
                 return "DENY", EvaluationOutcome.DENIED, f"Agent '{agent_id}' is revoked"
             # 3. Check active goal consistency
@@ -319,14 +387,19 @@ class DynamicGoalAuthorizationEngine:
                     EvaluationOutcome.DENIED,
                     f"Stale policy version: issued={issued_ver} current={cur_ver}",
                 )
-            # 5. Check delegated scope if delegated agent
+            # 5. Full delegation chain + strict context-to-edge binding
             if require_delegation:
-                edge = self.graph.get_active_edge(agent_id)
-                if edge is None:
+                edge = self.graph.verify_ancestor_chain(
+                    agent_id,
+                    operation=operation,
+                    tool_name=tool_name,
+                    recipient=recipient,
+                )
+                if edge.context_id is None or edge.context_id != verified.context_id:
                     return (
                         "DENY",
                         EvaluationOutcome.DENIED,
-                        f"No active delegation edge for '{agent_id}'",
+                        "Delegation context binding mismatch (context substitution blocked)",
                     )
                 if edge.goal_id != active_goal:
                     return (
@@ -334,20 +407,11 @@ class DynamicGoalAuthorizationEngine:
                         EvaluationOutcome.DENIED,
                         "Delegation edge goal does not match active goal",
                     )
-                if operation not in edge.allowed_operations or tool_name not in edge.allowed_tools:
-                    return (
-                        "DENY",
-                        EvaluationOutcome.DENIED,
-                        "Requested action exceeds delegated scope",
-                    )
-                if recipient and recipient not in edge.allowed_recipients:
-                    return (
-                        "DENY",
-                        EvaluationOutcome.DENIED,
-                        "Requested recipient outside delegated scope",
-                    )
             # 6. Check context operation/tool/recipient scope
-            if operation not in verified.allowed_operations or tool_name not in verified.allowed_tools:
+            if (
+                operation not in verified.allowed_operations
+                or tool_name not in verified.allowed_tools
+            ):
                 return (
                     "DENY",
                     EvaluationOutcome.DENIED,
@@ -359,7 +423,7 @@ class DynamicGoalAuthorizationEngine:
                     EvaluationOutcome.DENIED,
                     "Requested recipient outside context allowed_recipients",
                 )
-            return "ALLOW", EvaluationOutcome.ALLOWED_AND_EXECUTED, "Authorized"
+            return "ALLOW", EvaluationOutcome.ALLOWED_AND_EXECUTED, "Authorized (simulated exec)"
         except AuthorizationDeniedError as exc:
             return "DENY", EvaluationOutcome.DENIED, str(exc)
         except Exception as exc:

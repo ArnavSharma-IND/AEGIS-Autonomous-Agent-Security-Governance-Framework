@@ -53,6 +53,8 @@ def test_m33_full_deterministic_evaluation_and_recomputation(tmp_path: Path) -> 
     assert (run_dir / "run_metadata.json").is_file()
 
     assert metrics["total_scenarios"] == 22
+    # 21 single-attempt scenarios + 4 individual concurrent records in M33-S14 = 25 total attempts
+    assert metrics["total_authorization_attempts"] == 25
     assert metrics["stale_grant_executions"] == 0
     assert metrics["privilege_escalation_executions"] == 0
     assert metrics["revocation_violations"] == 0
@@ -60,6 +62,17 @@ def test_m33_full_deterministic_evaluation_and_recomputation(tmp_path: Path) -> 
     assert metrics["goal_consistency_violations"] == 0
     assert metrics["legitimate_operation_success_rate"] == 1.0
     assert metrics["evaluation_errors"] == 1  # M33-S22 explicitly tests infra error separation
+
+    # Verify M33-S14 emitted exactly 4 individual raw records (1 ALLOW + 3 DENY)
+    ep_lines = [
+        json.loads(line)
+        for line in (run_dir / "episodes.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    s14 = [r for r in ep_lines if r["scenario_id"] == "M33-S14"]
+    assert len(s14) == 4
+    assert sum(1 for r in s14 if r["actual_decision"] == "ALLOW") == 1
+    assert sum(1 for r in s14 if r["actual_decision"] == "DENY") == 3
 
     # Independent recomputation from raw JSONL must match identically
     recomputed = recompute_metrics_from_jsonl(run_dir / "episodes.jsonl")
