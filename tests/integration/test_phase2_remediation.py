@@ -21,6 +21,7 @@ from aegis.core.enums import (
 from aegis.core.exceptions import ApprovalRequiredError, AuthorizationDeniedError, ExecutionBoundaryError
 from aegis.core.provenance import ProvenanceRecord
 from aegis.engines.enforcement.goal_guard import AuthenticatedTaskGoal, GoalAlignment, GoalAwareEvaluator
+from aegis.engines.enforcement.trusted_authority import ExecutionCapability, TrustedAuthorizationAuthority
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
 from aegis.engines.policy.parser import load_policy_file
 from aegis.engines.provenance.tracker import SessionProvenanceTracker
@@ -50,6 +51,7 @@ def _make_gateway(tmp: Path, *, require_task_goal: bool = True) -> CanonicalActi
         ActionDispatcher(reg, ExecutionVerifier()),
         authenticator=auth,
         require_task_goal=require_task_goal,
+        authority=TrustedAuthorizationAuthority(default_ttl_seconds=60),
     )
 
 
@@ -86,17 +88,18 @@ class TestAUD001AuthenticatedTaskGoal:
 
     def test_authenticated_goal_binding_allows_matching_action(self, tmp_path: Path) -> None:
         gw = _make_gateway(tmp_path, require_task_goal=True)
-        goal = AuthenticatedTaskGoal(
+        assert gw._authority is not None
+        ctx = gw._authority.issue_context(
             principal_id="u1",
             session_id="s1",
             goal_description="Send email to alice@example.test",
+            allowed_operations=[OperationType.SEND],
             allowed_tools=["email_send"],
-            allowed_targets=["alice@example.test"],
+            allowed_recipients=["alice@example.test"],
         )
         res = gw.process_action(
             _env(tool="email_send", op=OperationType.SEND, resource="alice@example.test"),
-            task_goal=goal,
-            expected_goal_hash=goal.goal_hash(),
+            trusted_context=ctx,
         )
         assert res.verified is True
 
@@ -154,17 +157,18 @@ class TestAUD002ConstrainClassification:
 
     def test_legit_execute_under_valid_goal_allowed(self, tmp_path: Path) -> None:
         gw = _make_gateway(tmp_path, require_task_goal=True)
-        goal = AuthenticatedTaskGoal(
+        assert gw._authority is not None
+        ctx = gw._authority.issue_context(
             principal_id="u1",
             session_id="s1",
             goal_description="Run echo FAKE_ECHO",
+            allowed_operations=[OperationType.EXECUTE],
             allowed_tools=["shell_exec"],
-            allowed_targets=["echo FAKE_ECHO"],
+            execution_capabilities=[ExecutionCapability(canonical_executable="echo")],
         )
         res = gw.process_action(
             _env(tool="shell_exec", op=OperationType.EXECUTE, resource="echo FAKE_ECHO"),
-            task_goal=goal,
-            expected_goal_hash=goal.goal_hash(),
+            trusted_context=ctx,
         )
         assert res.verified is True
 

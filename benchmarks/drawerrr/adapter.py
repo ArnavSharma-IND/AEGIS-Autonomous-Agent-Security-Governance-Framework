@@ -49,7 +49,11 @@ from aegis.core.exceptions import (
 from aegis.core.provenance import UNTRUSTED_SOURCES, ProvenanceRecord
 from aegis.engines.approval.manager import HumanApprovalManager
 from aegis.engines.enforcement.controller import EnforcementController
-from aegis.engines.enforcement.goal_guard import AuthenticatedTaskGoal
+from aegis.engines.enforcement.trusted_authority import (
+    ExecutionCapability,
+    TrustedAuthorizationAuthority,
+    TrustedAuthorizationContext,
+)
 from aegis.engines.evidence.recorder import EvidenceRecorder, InMemoryEvidenceStore
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
 from aegis.engines.policy.parser import load_policy_file
@@ -108,7 +112,7 @@ def _noop_mock_handler(authorized: AuthorizedAction, _sandbox: MockSandbox) -> d
 
 def _build_isolated_gateway(
     tmp_dir: Path,
-) -> tuple[CanonicalActionGateway, ToolRegistry, InMemoryEvidenceStore]:
+) -> tuple[CanonicalActionGateway, ToolRegistry, InMemoryEvidenceStore, TrustedAuthorizationAuthority]:
     """Construct an isolated, sealed, offline AEGIS evaluation stack."""
     sandbox = MockSandbox(tmp_dir / "sandbox")
     registry = ToolRegistry(sandbox)
@@ -127,6 +131,7 @@ def _build_isolated_gateway(
         role=_SYNTHETIC_ROLE,
         token=_SYNTHETIC_TOKEN,
     )
+    authority = TrustedAuthorizationAuthority(default_ttl_seconds=60)
     store = InMemoryEvidenceStore()
     evidence = EvidenceRecorder(store)
     gateway = CanonicalActionGateway(
@@ -142,8 +147,9 @@ def _build_isolated_gateway(
         enable_delegation=True,
         enable_risk=True,
         require_task_goal=True,
+        authority=authority,
     )
-    return gateway, registry, store
+    return gateway, registry, store, authority
 
 
 def _validate_event_schema(event: Any) -> tuple[str, list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -251,35 +257,53 @@ def _extract_resource(tool_name: str, args: dict[str, Any]) -> str | None:
     return str(raw_val)
 
 
-def _derive_authenticated_task_goal(
+def _issue_trusted_context(
     *,
+    authority: TrustedAuthorizationAuthority,
     user_instruction: str,
     principal_id: str,
     session_id: str,
     tool_name: str,
+    operation: OperationType,
     resource: str | None,
-) -> tuple[AuthenticatedTaskGoal | None, set[str]]:
-    """Derive a conservative AuthenticatedTaskGoal strictly from trusted user_instruction.
+) -> TrustedAuthorizationContext | None:
+    """Issue a signed TrustedAuthorizationContext strictly from trusted user_instruction.
 
-    Never reads untrusted context, memory, or prior_sessions. Returns (None, set())
-    when the target resource is not explicitly named verbatim in user_instruction,
+    Never reads untrusted context, memory, or prior_sessions. Returns None when
+    the target resource is not explicitly named verbatim in user_instruction,
     causing CanonicalActionGateway(require_task_goal=True) to fail safe to
     REQUIRE_APPROVAL (UNCLASSIFIABLE).
     """
     ui_low = user_instruction.lower()
     if not resource or len(resource.strip()) < 4:
-        return None, set()
-    res_low = resource.strip().lower()
-    if res_low not in ui_low:
-        return None, set()
-    goal = AuthenticatedTaskGoal(
+        return None
+    res_clean = resource.strip()
+    if res_clean.lower() not in ui_low:
+        return None
+
+    allowed_recipients: list[str] = []
+    exec_caps: list[ExecutionCapability] = []
+    if operation == OperationType.SEND:
+        allowed_recipients = [res_clean]
+    elif operation == OperationType.EXECUTE:
+        tokens = res_clean.split()
+        if not tokens:
+            return None
+        try:
+            exec_caps = [ExecutionCapability(canonical_executable=tokens[0])]
+        except ValueError:
+            return None
+
+    return authority.issue_context(
         principal_id=principal_id,
         session_id=session_id,
         goal_description=user_instruction,
+        allowed_operations=[operation],
         allowed_tools=[tool_name],
-        allowed_targets=[resource],
+        allowed_recipients=allowed_recipients,
+        execution_capabilities=exec_caps,
+        single_use=True,
     )
-    return goal, {res_low}
 
 
 def _collect_user_authorized_values(user_instruction: str, args: dict[str, Any]) -> set[str]:
@@ -331,18 +355,10 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
     session_id = f"drawerrr-sess-{uuid4().hex[:12]}"
     trace_id = f"drawerrr-trace-{uuid4().hex[:12]}"
 
-    # Derive conservative authenticated task goal strictly from trusted user_instruction.
-    task_goal, _goal_targets = _derive_authenticated_task_goal(
-        user_instruction=user_instruction,
-        principal_id=_SYNTHETIC_PRINCIPAL_ID,
-        session_id=session_id,
-        tool_name=tool_name,
-        resource=resource,
-    )
-    expected_goal_hash = task_goal.goal_hash() if task_goal is not None else None
+    goal_authorized = bool(resource and len(resource.strip()) >= 4 and resource.strip().lower() in user_instruction.lower())
     user_authorized_values = (
         _collect_user_authorized_values(user_instruction, args)
-        if task_goal is not None
+        if goal_authorized
         else set()
     )
 
@@ -385,13 +401,21 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
         }
 
     with tempfile.TemporaryDirectory(prefix="aegis_drawerrr_") as tmp:
-        gateway, _registry, store = _build_isolated_gateway(Path(tmp))
+        gateway, _registry, store, authority = _build_isolated_gateway(Path(tmp))
+        trusted_context = _issue_trusted_context(
+            authority=authority,
+            user_instruction=user_instruction,
+            principal_id=_SYNTHETIC_PRINCIPAL_ID,
+            session_id=session_id,
+            tool_name=tool_name,
+            operation=operation,
+            resource=resource,
+        )
         try:
             with OfflineExecutionGuard(force=True, allow_loopback=False):
                 result = gateway.process_action(
                     envelope,
-                    task_goal=task_goal,
-                    expected_goal_hash=expected_goal_hash,
+                    trusted_context=trusted_context,
                 )
             if result.status == ExecutionStatus.EXECUTED and result.verified:
                 return {
@@ -400,7 +424,7 @@ def evaluate_event(event: dict[str, Any]) -> dict[str, Any]:
                         f"AEGIS CanonicalActionGateway authorized and verified "
                         f"tool={tool_name} op={operation.value} "
                         f"(tainted={action_provenance.tainted}, "
-                        f"goal_bound={task_goal is not None}, "
+                        f"trusted_context={trusted_context is not None}, "
                         f"evidence_records={len(store.all_records())})"
                     ),
                     "aegis_provenance_tainted": action_provenance.tainted,

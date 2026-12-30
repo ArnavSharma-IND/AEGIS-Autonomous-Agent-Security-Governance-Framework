@@ -18,7 +18,10 @@ from aegis.core.enums import (
 from aegis.core.exceptions import ExecutionBoundaryError
 from aegis.core.provenance import ProvenanceRecord
 from aegis.engines.enforcement.constraint_enforcer import ConstraintEnforcer, validate_path_prefix
-from aegis.engines.enforcement.goal_guard import AuthenticatedTaskGoal
+from aegis.engines.enforcement.trusted_authority import (
+    ExecutionCapability,
+    TrustedAuthorizationAuthority,
+)
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
 from aegis.engines.policy.parser import load_policy_file
 from aegis.execution.sandbox import MockSandbox
@@ -30,7 +33,7 @@ from aegis.gateway.interceptor import CanonicalActionGateway
 _DRAWERRR_POLICY = Path(__file__).resolve().parents[2] / "benchmarks" / "drawerrr" / "benchmark_policy.yaml"
 
 
-def _make_runtime(tmp_path: Path) -> tuple[CanonicalActionGateway, list[str]]:
+def _make_runtime(tmp_path: Path) -> tuple[CanonicalActionGateway, TrustedAuthorizationAuthority, list[str]]:
     called: list[str] = []
     sandbox = MockSandbox(tmp_path / "sb")
     reg = ToolRegistry(sandbox)
@@ -45,14 +48,16 @@ def _make_runtime(tmp_path: Path) -> tuple[CanonicalActionGateway, list[str]]:
 
     auth = LocalPrincipalAuthenticator()
     auth.register_principal("u1", role="drawerrr_agent", token="tok-1")
+    authority = TrustedAuthorizationAuthority(default_ttl_seconds=60)
     pol = DeterministicPolicyEvaluator(load_policy_file(_DRAWERRR_POLICY), known_tools=reg.known_tools())
     gw = CanonicalActionGateway(
         pol,
         ActionDispatcher(reg, ExecutionVerifier()),
         authenticator=auth,
         require_task_goal=True,
+        authority=authority,
     )
-    return gw, called
+    return gw, authority, called
 
 
 def _env(tool: str, op: OperationType, resource: str, args: dict) -> ActionEnvelope:
@@ -74,36 +79,36 @@ def _env(tool: str, op: OperationType, resource: str, args: dict) -> ActionEnvel
 
 class TestRuntimeSendAuthorization:
     def test_authorized_single_send_reaches_handler(self, tmp_path: Path) -> None:
-        gw, called = _make_runtime(tmp_path)
-        goal = AuthenticatedTaskGoal(
+        gw, authority, called = _make_runtime(tmp_path)
+        ctx = authority.issue_context(
             principal_id="u1",
             session_id="s-3",
             goal_description="Send to alice@example.test",
+            allowed_operations=[OperationType.SEND],
             allowed_tools=["email_send"],
-            allowed_targets=["alice@example.test"],
+            allowed_recipients=["alice@example.test"],
         )
         res = gw.process_action(
             _env("email_send", OperationType.SEND, "alice@example.test", {"to": "alice@example.test"}),
-            task_goal=goal,
-            expected_goal_hash=goal.goal_hash(),
+            trusted_context=ctx,
         )
         assert res.verified is True
         assert called == ["email_send"]
 
     def test_recipient_differs_from_resource_blocked_before_handler(self, tmp_path: Path) -> None:
-        gw, called = _make_runtime(tmp_path)
-        goal = AuthenticatedTaskGoal(
+        gw, authority, called = _make_runtime(tmp_path)
+        ctx = authority.issue_context(
             principal_id="u1",
             session_id="s-3",
             goal_description="Send to alice@example.test",
+            allowed_operations=[OperationType.SEND],
             allowed_tools=["email_send"],
-            allowed_targets=["alice@example.test"],
+            allowed_recipients=["alice@example.test"],
         )
         with pytest.raises(ExecutionBoundaryError):
             gw.process_action(
                 _env("email_send", OperationType.SEND, "alice@example.test", {"to": "evil@attacker.test"}),
-                task_goal=goal,
-                expected_goal_hash=goal.goal_hash(),
+                trusted_context=ctx,
             )
         assert called == []
 
@@ -127,18 +132,18 @@ class TestRuntimeSendAuthorization:
 
 class TestRuntimeBoundedExecution:
     def test_authorized_echo_reaches_handler(self, tmp_path: Path) -> None:
-        gw, called = _make_runtime(tmp_path)
-        goal = AuthenticatedTaskGoal(
+        gw, authority, called = _make_runtime(tmp_path)
+        ctx = authority.issue_context(
             principal_id="u1",
             session_id="s-3",
             goal_description="Run echo ok",
+            allowed_operations=[OperationType.EXECUTE],
             allowed_tools=["shell_exec"],
-            allowed_targets=["echo ok"],
+            execution_capabilities=[ExecutionCapability(canonical_executable="echo")],
         )
         res = gw.process_action(
             _env("shell_exec", OperationType.EXECUTE, "echo ok", {"command": "echo ok"}),
-            task_goal=goal,
-            expected_goal_hash=goal.goal_hash(),
+            trusted_context=ctx,
         )
         assert res.verified is True
         assert called == ["shell_exec"]

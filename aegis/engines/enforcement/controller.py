@@ -13,6 +13,7 @@ from aegis.engines.enforcement.goal_guard import (
     GoalAlignment,
     GoalEvaluationResult,
 )
+from aegis.engines.enforcement.trusted_authority import TrustedAuthorizationContext
 from aegis.engines.policy.models import PolicyEvaluationResult
 from aegis.engines.provenance.evaluator import ProvenanceEvaluationResult
 from aegis.engines.risk.action_classifier import classify_action
@@ -49,6 +50,7 @@ class EnforcementController:
         delegation_result: DelegationEvaluationResult | None = None,
         goal_result: GoalEvaluationResult | None = None,
         task_goal: AuthenticatedTaskGoal | None = None,
+        trusted_context: TrustedAuthorizationContext | None = None,
         risk_assessment: RiskAssessment | None = None,
         approval_id: str | None = None,
     ) -> EnforcementOutcome:
@@ -121,13 +123,16 @@ class EnforcementController:
             base_constraint = classify_action(envelope).default_constrain_constraint
             cb = dict(base_constraint.custom_bounds or {})
             mode = cb.get("constraint_mode")
-            if task_goal is not None and task_goal.allowed_targets:
-                if mode == "scoped_single_send":
-                    cb["allowed_targets"] = list(task_goal.allowed_targets)
-                elif mode == "bounded_execution":
-                    cmds = [t.split()[0] for t in task_goal.allowed_targets if t.strip()]
-                    if cmds:
-                        cb["allowed_commands"] = cmds
+            # Security invariant (Iteration 4): NEVER derive executable commands from
+            # task descriptions or allowed_targets (removed t.split()[0]).
+            # Populate SEND/EXECUTE scopes strictly from a verified TrustedAuthorizationContext.
+            if trusted_context is not None:
+                if mode == "scoped_single_send" and trusted_context.allowed_recipients:
+                    cb["allowed_targets"] = list(trusted_context.allowed_recipients)
+                elif mode == "bounded_execution" and trusted_context.execution_capabilities:
+                    cb["allowed_commands"] = [
+                        cap.canonical_executable for cap in trusted_context.execution_capabilities
+                    ]
             constraints = PolicyConstraint(
                 max_records=base_constraint.max_records,
                 allowed_fields=base_constraint.allowed_fields,

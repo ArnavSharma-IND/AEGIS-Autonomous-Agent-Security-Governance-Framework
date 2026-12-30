@@ -21,6 +21,10 @@ from aegis.engines.enforcement.goal_guard import (
     GoalAwareEvaluator,
     GoalEvaluationResult,
 )
+from aegis.engines.enforcement.trusted_authority import (
+    TrustedAuthorizationAuthority,
+    TrustedAuthorizationContext,
+)
 from aegis.engines.evidence.recorder import EvidenceRecorder
 from aegis.engines.policy.evaluator import DeterministicPolicyEvaluator
 from aegis.engines.policy.models import PolicyEvaluationResult
@@ -51,6 +55,7 @@ class CanonicalActionGateway:
         enable_delegation: bool = True,
         enable_risk: bool = True,
         require_task_goal: bool = False,
+        authority: TrustedAuthorizationAuthority | None = None,
     ) -> None:
         self._policy = policy_evaluator
         self._dispatcher = dispatcher
@@ -60,6 +65,7 @@ class CanonicalActionGateway:
         self._enable_delegation = enable_delegation
         self._enable_risk = enable_risk
         self._require_task_goal = require_task_goal
+        self._authority = authority
         self._provenance = (provenance_evaluator or ProvenanceEvaluator()) if enable_provenance else None
         self._delegation = (delegation_evaluator or DelegationEvaluator()) if enable_delegation else None
         self._goal_evaluator = goal_evaluator or GoalAwareEvaluator()
@@ -87,6 +93,7 @@ class CanonicalActionGateway:
         approval_id: str | None = None,
         task_goal: AuthenticatedTaskGoal | None = None,
         expected_goal_hash: str | None = None,
+        trusted_context: TrustedAuthorizationContext | None = None,
     ) -> tuple[ActionEnvelope, PolicyEvaluationResult, AuthorizedAction]:
         # 1. Validate envelope type
         if not isinstance(envelope, ActionEnvelope):
@@ -125,15 +132,73 @@ class CanonicalActionGateway:
         # 5. Validate delegation authority (if enabled)
         deleg_result = self._delegation.evaluate(verified_envelope) if self._delegation is not None else None
 
-        # 5b. Evaluate goal-aware alignment when an authenticated task goal is provided
+        # 5b. Verify TrustedAuthorizationContext when provided (fail closed without authority)
+        verified_ctx: TrustedAuthorizationContext | None = None
+        if trusted_context is not None:
+            if self._authority is None:
+                self._evidence.record_decision(
+                    verified_envelope,
+                    None,
+                    authenticated_principal=auth_principal,
+                    decision_override=EnforcementDecisionType.DENY.value,
+                    status=ExecutionStatus.DENIED,
+                )
+                raise AuthorizationDeniedError(
+                    "Cannot verify TrustedAuthorizationContext without configured TrustedAuthorizationAuthority",
+                    policy_id="system:trusted_authority",
+                    reason="Missing TrustedAuthorizationAuthority on gateway",
+                )
+            try:
+                verified_ctx = self._authority.verify_context(
+                    trusted_context,
+                    principal_id=auth_principal.principal_id,
+                    session_id=auth_principal.session_id,
+                )
+            except AuthorizationDeniedError:
+                self._evidence.record_decision(
+                    verified_envelope,
+                    None,
+                    authenticated_principal=auth_principal,
+                    decision_override=EnforcementDecisionType.DENY.value,
+                    status=ExecutionStatus.DENIED,
+                )
+                raise
+
+        # 5c. Evaluate goal-aware alignment when an authenticated task goal is provided
         # or when require_task_goal=True (missing goal fails safe to REQUIRE_APPROVAL).
+        effective_goal = task_goal
+        effective_goal_hash = expected_goal_hash
+        if verified_ctx is not None:
+            if verified_ctx.allowed_operations and verified_envelope.operation not in verified_ctx.allowed_operations:
+                self._evidence.record_decision(
+                    verified_envelope,
+                    None,
+                    authenticated_principal=auth_principal,
+                    decision_override=EnforcementDecisionType.DENY.value,
+                    status=ExecutionStatus.DENIED,
+                )
+                raise AuthorizationDeniedError(
+                    f"Operation '{verified_envelope.operation.value}' not permitted by TrustedAuthorizationContext",
+                    policy_id="system:trusted_authority",
+                    reason="Operation outside trusted context allowed_operations",
+                )
+            effective_goal = AuthenticatedTaskGoal(
+                principal_id=verified_ctx.principal_id,
+                session_id=verified_ctx.session_id,
+                goal_description=verified_ctx.goal_description,
+                allowed_tools=list(verified_ctx.allowed_tools),
+                disallowed_tools=list(verified_ctx.disallowed_tools),
+                allowed_targets=list(verified_ctx.allowed_recipients),
+            )
+            effective_goal_hash = effective_goal.goal_hash()
+
         goal_result: GoalEvaluationResult | None = (
             self._goal_evaluator.evaluate(
                 verified_envelope,
-                task_goal,
-                expected_goal_hash=expected_goal_hash,
+                effective_goal,
+                expected_goal_hash=effective_goal_hash,
             )
-            if (self._require_task_goal or task_goal is not None or expected_goal_hash is not None)
+            if (self._require_task_goal or effective_goal is not None or effective_goal_hash is not None)
             else None
         )
 
@@ -170,7 +235,8 @@ class CanonicalActionGateway:
                 provenance_result=prov_result,
                 delegation_result=deleg_result,
                 goal_result=goal_result,
-                task_goal=task_goal,
+                task_goal=effective_goal,
+                trusted_context=verified_ctx,
                 risk_assessment=risk_assessment,
                 approval_id=approval_id,
             )
@@ -223,6 +289,7 @@ class CanonicalActionGateway:
         approval_id: str | None = None,
         task_goal: AuthenticatedTaskGoal | None = None,
         expected_goal_hash: str | None = None,
+        trusted_context: TrustedAuthorizationContext | None = None,
     ) -> ExecutionResult:
         """Validate, authenticate, authorize, execute synchronously, verify, and record evidence."""
         normalized, _, authorized = self._authorize(
@@ -230,6 +297,7 @@ class CanonicalActionGateway:
             approval_id=approval_id,
             task_goal=task_goal,
             expected_goal_hash=expected_goal_hash,
+            trusted_context=trusted_context,
         )
         executed, result = self._dispatcher.dispatch(authorized)
         self._evidence.record_executed(normalized, authorized, executed)
@@ -243,6 +311,7 @@ class CanonicalActionGateway:
         approval_id: str | None = None,
         task_goal: AuthenticatedTaskGoal | None = None,
         expected_goal_hash: str | None = None,
+        trusted_context: TrustedAuthorizationContext | None = None,
     ) -> ExecutionResult:
         """Validate, authenticate, authorize, execute asynchronously, verify, and record evidence."""
         normalized, _, authorized = self._authorize(
@@ -250,6 +319,7 @@ class CanonicalActionGateway:
             approval_id=approval_id,
             task_goal=task_goal,
             expected_goal_hash=expected_goal_hash,
+            trusted_context=trusted_context,
         )
         executed, result = await self._dispatcher.dispatch_async(authorized)
         self._evidence.record_executed(normalized, authorized, executed)
