@@ -128,6 +128,8 @@ def _spawn_authority_subprocess(
             "iss-1",
             "--issuer-ops",
             "read,write,send,execute",
+            "--issuer-can-revoke-any",
+            "--write-issuer-token-to-ready-file",
         ],
         env=env,
         stdout=subprocess.PIPE,
@@ -149,7 +151,8 @@ class TestM31OutOfProcessAuthority:
     def test_valid_forged_tampered_expired_revoked_and_gateway_isolation(self, tmp_path: Path) -> None:
         db = tmp_path / "revocation.db"
         state = PersistentAuthorityState(db_path=db, signing_key=secrets.token_bytes(32))
-        cred = state.register_issuer("iss-1", allowed_operations=[OperationType.SEND])
+        cred = state.register_issuer("iss-1", allowed_operations=[OperationType.SEND], can_revoke_any=True)
+        limited_cred = state.register_issuer("iss-limited", allowed_operations=[OperationType.SEND], can_revoke_any=False)
         srv = AuthorityServiceServer(state)
         srv.start()
         try:
@@ -238,6 +241,36 @@ class TestM31OutOfProcessAuthority:
             )
             with pytest.raises(AuthorizationDeniedError):
                 bad_issuer.issue_from_decision(_send_decision())
+
+            # Finding 1: Attempts to request non-consuming verification are REJECTED
+            with socket.create_connection((host, port), timeout=2.0) as s:
+                req = json.dumps({
+                    "version": PROTOCOL_VERSION,
+                    "op": "verify",
+                    "ipc_token": state.verifier_ipc_token,
+                    "context": once.model_dump(mode="json"),
+                    "principal_id": "u1",
+                    "session_id": "s1",
+                    "consume_if_single_use": False,
+                }) + "\n"
+                s.sendall(req.encode("utf-8"))
+                raw_nc = s.recv(2048).decode("utf-8")
+            assert "Non-consuming verification is not permitted" in raw_nc
+
+            # Finding 2: Restricted issuer (can_revoke_any=False) CANNOT revoke contexts or goals
+            limited_issuer = RemoteIssuerClient(
+                host, port,
+                issuer_ipc_token=state.issuer_ipc_token,
+                issuer_id="iss-limited",
+                issuer_token=limited_cred._token,
+            )
+            with pytest.raises(AuthorizationDeniedError, match="not authorized to revoke"):
+                limited_issuer.revoke_context(ctx.context_id)
+            with pytest.raises(AuthorizationDeniedError, match="not authorized to revoke"):
+                limited_issuer.revoke_goal("goal-99")
+            # Invalid issuer credential on revoke is also rejected
+            with pytest.raises(AuthorizationDeniedError, match="Invalid credential token"):
+                bad_issuer.revoke_context(ctx.context_id)
         finally:
             srv.stop()
 

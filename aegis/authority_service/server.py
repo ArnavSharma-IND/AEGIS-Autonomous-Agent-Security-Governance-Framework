@@ -42,7 +42,7 @@ class PersistentAuthorityState:
         self._authority = TrustedAuthorizationAuthority(signing_key=signing_key)
         self._issuer_ipc_token = issuer_ipc_token or secrets.token_hex(32)
         self._verifier_ipc_token = verifier_ipc_token or secrets.token_hex(32)
-        self._issuer_creds: dict[str, TrustedIssuerCredential] = {}
+        self._issuer_creds: dict[str, tuple[TrustedIssuerCredential, bool]] = {}
         self._lock = threading.Lock()
 
     @property
@@ -62,11 +62,38 @@ class PersistentAuthorityState:
         issuer_id: str,
         *,
         allowed_operations: list[OperationType] | tuple[OperationType, ...] | frozenset[OperationType],
+        can_revoke_any: bool = False,
     ) -> TrustedIssuerCredential:
         cred = self._authority.register_issuer(issuer_id, allowed_operations=allowed_operations)
         with self._lock:
-            self._issuer_creds[issuer_id] = cred
+            self._issuer_creds[issuer_id] = (cred, bool(can_revoke_any))
         return cred
+
+    def _authenticate_issuer(self, req: dict[str, Any]) -> tuple[TrustedIssuerCredential, bool]:
+        issuer_id = req.get("issuer_id")
+        issuer_tok = req.get("issuer_token")
+        if not isinstance(issuer_id, str) or not isinstance(issuer_tok, str) or not issuer_tok:
+            raise AuthorizationDeniedError(
+                "Missing issuer credentials",
+                policy_id="system:trusted_issuer",
+                reason="issuer_id and issuer_token are required",
+            )
+        with self._lock:
+            entry = self._issuer_creds.get(issuer_id)
+        if entry is None:
+            raise AuthorizationDeniedError(
+                f"Unknown issuer '{issuer_id}'",
+                policy_id="system:trusted_issuer",
+                reason="Issuer not registered",
+            )
+        cred, can_revoke_any = entry
+        if not hmac.compare_digest(issuer_tok, cred._token):
+            raise AuthorizationDeniedError(
+                f"Invalid credential token for issuer '{issuer_id}'",
+                policy_id="system:trusted_issuer",
+                reason="Issuer credential verification failed",
+            )
+        return cred, can_revoke_any
 
     def handle_request(self, req: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(req, dict):
@@ -86,10 +113,17 @@ class PersistentAuthorityState:
 
         try:
             if op == "verify":
+                # Finding 1: Mandatory single-use consumption on normal verification.
+                if "consume_if_single_use" in req and req.get("consume_if_single_use") is not True:
+                    return {
+                        "ok": False,
+                        "error": "Non-consuming verification is not permitted on 'verify'",
+                        "policy_id": "system:trusted_authority",
+                        "denied": True,
+                    }
                 ctx_raw = req.get("context")
                 principal_id = req.get("principal_id")
                 session_id = req.get("session_id")
-                consume = bool(req.get("consume_if_single_use", True))
                 if not isinstance(ctx_raw, dict) or not isinstance(principal_id, str) or not isinstance(session_id, str):
                     return {"ok": False, "error": "Malformed verify request"}
                 ctx = TrustedAuthorizationContext.model_validate(ctx_raw)
@@ -100,12 +134,12 @@ class PersistentAuthorityState:
                     session_id=session_id,
                     consume_if_single_use=False,
                 )
-                # Atomically enforce persistent revocation & single-use replay in SQLite WAL
+                # Atomically enforce persistent revocation & mandatory single-use consumption in SQLite WAL
                 self._store.check_and_consume(
                     context_id=ctx.context_id,
                     goal_id=ctx.goal_id,
                     single_use=ctx.single_use,
-                    consume=consume,
+                    consume=True,
                 )
                 return {"ok": True, "context": ctx.model_dump(mode="json")}
 
@@ -114,25 +148,23 @@ class PersistentAuthorityState:
                     return {"ok": False, "error": f"Operation '{op}' requires issuer IPC token"}
 
             if op == "issue":
-                issuer_id = req.get("issuer_id")
-                issuer_tok = req.get("issuer_token")
+                cred, _can_revoke = self._authenticate_issuer(req)
                 decision_raw = req.get("decision")
-                if not isinstance(issuer_id, str) or not isinstance(issuer_tok, str) or not isinstance(decision_raw, dict):
+                if not isinstance(decision_raw, dict):
                     return {"ok": False, "error": "Malformed issue request"}
-                with self._lock:
-                    cred = self._issuer_creds.get(issuer_id)
-                if cred is None:
-                    return {"ok": False, "error": f"Unknown issuer '{issuer_id}'"}
-                supplied = TrustedIssuerCredential(
-                    issuer_id=issuer_id,
-                    allowed_operations=cred.allowed_operations,
-                    _token=issuer_tok,
-                )
                 decision = AuthorizationGrantDecision.model_validate(decision_raw)
-                signed = self._authority.issue_from_decision(supplied, decision)
+                signed = self._authority.issue_from_decision(cred, decision)
                 return {"ok": True, "context": signed.model_dump(mode="json")}
 
             if op == "revoke":
+                # Finding 2: Require authenticated issuer credential with explicit revocation privilege.
+                cred, can_revoke_any = self._authenticate_issuer(req)
+                if not can_revoke_any:
+                    raise AuthorizationDeniedError(
+                        f"Issuer '{cred.issuer_id}' is not authorized to revoke contexts",
+                        policy_id="system:trusted_issuer",
+                        reason="Missing revocation privilege (can_revoke_any=False)",
+                    )
                 context_id = req.get("context_id")
                 if not isinstance(context_id, str) or not context_id.strip():
                     return {"ok": False, "error": "Missing context_id"}
@@ -141,6 +173,13 @@ class PersistentAuthorityState:
                 return {"ok": True}
 
             if op == "revoke_goal":
+                cred, can_revoke_any = self._authenticate_issuer(req)
+                if not can_revoke_any:
+                    raise AuthorizationDeniedError(
+                        f"Issuer '{cred.issuer_id}' is not authorized to revoke goals",
+                        policy_id="system:trusted_issuer",
+                        reason="Missing revocation privilege (can_revoke_any=False)",
+                    )
                 goal_id = req.get("goal_id")
                 if not isinstance(goal_id, str) or not goal_id.strip():
                     return {"ok": False, "error": "Missing goal_id"}
@@ -229,6 +268,12 @@ def main() -> int:
     parser.add_argument("--ready-file", default=None, help="Optional JSON file to write bound host/port")
     parser.add_argument("--issuer-id", default=None, help="Optional issuer ID to register at startup")
     parser.add_argument("--issuer-ops", default="read,write,send,execute", help="Comma-separated ops for --issuer-id")
+    parser.add_argument("--issuer-can-revoke-any", action="store_true", help="Grant explicit admin revocation privilege to --issuer-id")
+    parser.add_argument(
+        "--write-issuer-token-to-ready-file",
+        action="store_true",
+        help="Explicitly include issuer_token in --ready-file (avoid in production; Windows NTFS ACLs required)",
+    )
     args = parser.parse_args()
 
     key_hex = os.environ.get("AEGIS_AUTHORITY_SIGNING_KEY_HEX", "").strip()
@@ -244,25 +289,32 @@ def main() -> int:
     )
     if args.issuer_id:
         ops = [OperationType(o.strip()) for o in args.issuer_ops.split(",") if o.strip()]
-        cred = state.register_issuer(args.issuer_id, allowed_operations=ops)
-        issuer_token_out = cred._token
+        cred = state.register_issuer(
+            args.issuer_id,
+            allowed_operations=ops,
+            can_revoke_any=bool(args.issuer_can_revoke_any),
+        )
+        issuer_token_out = cred._token if args.write_issuer_token_to_ready_file else None
     else:
         issuer_token_out = None
 
     srv = AuthorityServiceServer(state, host=args.host, port=args.port)
     host, port = srv.address
     if args.ready_file:
-        Path(args.ready_file).write_text(
-            json.dumps(
-                {
-                    "host": host,
-                    "port": port,
-                    "issuer_id": args.issuer_id,
-                    "issuer_token": issuer_token_out,
-                }
-            ),
-            encoding="utf-8",
-        )
+        ready_path = Path(args.ready_file)
+        ready_payload: dict[str, Any] = {
+            "host": host,
+            "port": port,
+            "issuer_id": args.issuer_id,
+        }
+        if issuer_token_out is not None:
+            ready_payload["issuer_token"] = issuer_token_out
+        ready_path.write_text(json.dumps(ready_payload), encoding="utf-8")
+        try:
+            # Effective on POSIX; Windows requires explicit NTFS ACL configuration.
+            os.chmod(ready_path, 0o600)
+        except OSError:
+            pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

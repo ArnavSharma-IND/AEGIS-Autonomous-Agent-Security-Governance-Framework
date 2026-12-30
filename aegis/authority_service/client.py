@@ -74,9 +74,9 @@ class RemoteContextVerifier:
         *,
         principal_id: str,
         session_id: str,
-        consume_if_single_use: bool = True,
         now: datetime | None = None,
     ) -> TrustedAuthorizationContext:
+        """Verify and ALWAYS atomically consume single-use contexts server-side."""
         resp = _ipc_call(
             self._host,
             self._port,
@@ -87,7 +87,6 @@ class RemoteContextVerifier:
                 "context": context.model_dump(mode="json"),
                 "principal_id": principal_id,
                 "session_id": session_id,
-                "consume_if_single_use": consume_if_single_use,
             },
             timeout=self._timeout,
         )
@@ -150,6 +149,8 @@ class RemoteIssuerClient:
                 "version": PROTOCOL_VERSION,
                 "op": "revoke",
                 "ipc_token": self._issuer_ipc_token,
+                "issuer_id": self._issuer_id,
+                "issuer_token": self._issuer_token,
                 "context_id": context_id,
             },
             timeout=self._timeout,
@@ -165,6 +166,8 @@ class RemoteIssuerClient:
                 "version": PROTOCOL_VERSION,
                 "op": "revoke_goal",
                 "ipc_token": self._issuer_ipc_token,
+                "issuer_id": self._issuer_id,
+                "issuer_token": self._issuer_token,
                 "goal_id": goal_id,
             },
             timeout=self._timeout,
