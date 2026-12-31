@@ -1,0 +1,94 @@
+name: AEGIS M4.1 Linux and Docker Runtime Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - phase4/live-runtime-eval
+    paths:
+      - ".github/workflows/m41-linux-docker-ci.yml"
+      - "aegis/execution/**"
+      - "aegis/evaluation/m4/m41/**"
+      - "tests/integration/test_m41_linux_docker.py"
+      - "Dockerfile"
+  pull_request:
+    branches:
+      - phase4/live-runtime-eval
+
+jobs:
+  linux-docker-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      AEGIS_REQUIRE_LINUX_DOCKER: "1"
+      AEGIS_M41_DOCKER_IMAGE: "aegis-m41-worker:ci"
+      AEGIS_M41_LOG_DIR: "artifacts/m41"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest mypy ruff
+
+      - name: Capture runner, kernel, Python, Docker, and package metadata
+        run: |
+          mkdir -p "${AEGIS_M41_LOG_DIR}"
+          {
+            echo "=== DATE UTC ==="
+            date -u
+            echo "=== GIT HEAD ==="
+            git rev-parse HEAD
+            echo "=== UBUNTU RELEASE ==="
+            lsb_release -a 2>&1 || cat /etc/os-release
+            echo "=== KERNEL ==="
+            uname -a
+            echo "=== PYTHON ==="
+            python --version
+            echo "=== DOCKER VERSION ==="
+            docker version
+            echo "=== DOCKER INFO ==="
+            docker info
+            echo "=== PYTHON PACKAGES ==="
+            python -m pip list
+          } | tee "${AEGIS_M41_LOG_DIR}/environment_metadata.txt"
+
+      - name: Build hardened AEGIS worker Docker image
+        run: |
+          docker build -t "${AEGIS_M41_DOCKER_IMAGE}" . \
+            2>&1 | tee "${AEGIS_M41_LOG_DIR}/docker_build.log"
+
+      - name: Run M4.1 Linux and Docker security tests (zero skips required)
+        run: |
+          python -m pytest tests/integration/test_m41_linux_docker.py \
+            -vv -rs --junitxml="${AEGIS_M41_LOG_DIR}/m41_junit.xml" \
+            2>&1 | tee "${AEGIS_M41_LOG_DIR}/m41_pytest.log"
+
+      - name: Run M3.2 sandbox regression tests on Linux
+        run: |
+          python -m pytest tests/integration/test_m32_sandbox_hardening.py \
+            tests/integration/test_m32_remediation.py \
+            tests/integration/test_m32_final_remediation.py \
+            -vv -rs 2>&1 | tee "${AEGIS_M41_LOG_DIR}/m32_linux_pytest.log"
+
+      - name: Run static analysis (mypy + ruff)
+        run: |
+          python -m mypy aegis 2>&1 | tee "${AEGIS_M41_LOG_DIR}/mypy.log"
+          ruff check aegis/evaluation/m4/m41/ tests/integration/test_m41_linux_docker.py \
+            2>&1 | tee "${AEGIS_M41_LOG_DIR}/ruff.log"
+
+      - name: Upload full M4.1 CI transcript and evidence (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-m41-linux-docker-evidence
+          path: artifacts/m41/
+          if-no-files-found: warn
+          retention-days: 90
