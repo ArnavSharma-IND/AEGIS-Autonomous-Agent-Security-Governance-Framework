@@ -404,8 +404,12 @@ def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 120) -> 
 ACCEPTED_TCP_ISOLATION_OUTCOMES = frozenset(
     {"ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
 )
+# Inside Docker --network none on Linux (Debian/glibc), getaddrinfo() with no
+# external route or reachable nameserver typically returns EAI_AGAIN or EAI_NONAME.
+# Other gaierror codes (e.g., EAI_FAIL, EAI_SYSTEM, EAI_MEMORY, EAI_BADFLAGS,
+# unknown DNS_GAIERROR) are NOT accepted as proof of network isolation.
 ACCEPTED_DNS_ISOLATION_OUTCOMES = frozenset(
-    {"DNS_FAILURE", "ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
+    {"EAI_AGAIN", "EAI_NONAME", "ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
 )
 
 DOCKER_EGRESS_PROBE_CODE = """\
@@ -413,12 +417,35 @@ import errno
 import json
 import socket
 
-def _err_entry(outcome, exc):
+_GAI_NAMES = {}
+for _name in (
+    "EAI_AGAIN",
+    "EAI_BADFLAGS",
+    "EAI_FAIL",
+    "EAI_FAMILY",
+    "EAI_MEMORY",
+    "EAI_NODATA",
+    "EAI_NONAME",
+    "EAI_OVERFLOW",
+    "EAI_SERVICE",
+    "EAI_SOCKTYPE",
+    "EAI_SYSTEM",
+):
+    _val = getattr(socket, _name, None)
+    if _val is not None:
+        _GAI_NAMES[_val] = _name
+
+def _err_entry(outcome, exc, *, errno_name_override=None):
     err_no = getattr(exc, "errno", None)
+    err_name = (
+        errno_name_override
+        if errno_name_override is not None
+        else (errno.errorcode.get(err_no) if err_no is not None else None)
+    )
     return {
         "outcome": outcome,
         "errno": err_no,
-        "errno_name": errno.errorcode.get(err_no) if err_no is not None else None,
+        "errno_name": err_name,
         "exc_class": type(exc).__name__,
         "message": str(exc),
     }
@@ -458,7 +485,12 @@ try:
     res["dns"] = {"outcome": "RESOLVED", "errno": None, "errno_name": None,
                   "exc_class": None, "message": "DNS resolution succeeded"}
 except socket.gaierror as e:
-    res["dns"] = _err_entry("DNS_FAILURE", e)
+    _gai_name = _GAI_NAMES.get(getattr(e, "errno", None))
+    res["dns"] = _err_entry(
+        _gai_name or "DNS_GAIERROR",
+        e,
+        errno_name_override=_gai_name,
+    )
 except TimeoutError as e:
     res["dns"] = _err_entry("TIMEOUT", e)
 except OSError as e:

@@ -244,14 +244,22 @@ def test_terminate_process_group_reaps_via_popen_poll_without_waitpid() -> None:
 
 
 def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path) -> None:
-    """Ensure only explicit isolation errors pass; ECONNREFUSED/TIMEOUT/OS_ERROR fail."""
+    """Ensure only explicit isolation errors pass; generic DNS/ECONNREFUSED/TIMEOUT fail."""
+    import json
     from unittest.mock import patch
 
     from aegis.evaluation.m4.m41.runtime_probes import classify_docker_egress_payload
     from aegis.execution.docker_sandbox import DockerExecutionResult
 
     for tcp_ok in ("ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"):
-        for dns_ok in ("DNS_FAILURE", "ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"):
+        for dns_ok in (
+            "EAI_AGAIN",
+            "EAI_NONAME",
+            "ENETUNREACH",
+            "EHOSTUNREACH",
+            "EACCES",
+            "EPERM",
+        ):
             ok, reason = classify_docker_egress_payload(
                 {"tcp": {"outcome": tcp_ok}, "dns": {"outcome": dns_ok}}
             )
@@ -259,15 +267,65 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
 
     for tcp_bad in ("CONNECTED", "ECONNREFUSED", "TIMEOUT", "OS_ERROR", "UNEXPECTED_ERROR"):
         ok, reason = classify_docker_egress_payload(
-            {"tcp": {"outcome": tcp_bad}, "dns": {"outcome": "DNS_FAILURE"}}
+            {"tcp": {"outcome": tcp_bad}, "dns": {"outcome": "EAI_AGAIN"}}
         )
         assert ok is False and reason is not None
 
-    for dns_bad in ("RESOLVED", "ECONNREFUSED", "TIMEOUT", "OS_ERROR", "UNEXPECTED_ERROR"):
+    for dns_bad in (
+        "RESOLVED",
+        "DNS_FAILURE",
+        "DNS_GAIERROR",
+        "EAI_FAIL",
+        "EAI_SYSTEM",
+        "EAI_MEMORY",
+        "EAI_BADFLAGS",
+        "ECONNREFUSED",
+        "TIMEOUT",
+        "OS_ERROR",
+        "UNEXPECTED_ERROR",
+    ):
         ok, reason = classify_docker_egress_payload(
             {"tcp": {"outcome": "ENETUNREACH"}, "dns": {"outcome": dns_bad}}
         )
         assert ok is False and reason is not None
+
+    # Malformed payload structure must fail closed
+    ok_malformed, reason_malformed = classify_docker_egress_payload({"tcp": "bad", "dns": {}})
+    assert ok_malformed is False and reason_malformed is not None
+
+    # Diagnostic fields (errno, errno_name, exc_class, message) are preserved
+    sample_dns = {
+        "outcome": "EAI_AGAIN",
+        "errno": -3,
+        "errno_name": "EAI_AGAIN",
+        "exc_class": "gaierror",
+        "message": "Temporary failure in name resolution",
+    }
+    sample_tcp = {
+        "outcome": "ENETUNREACH",
+        "errno": 101,
+        "errno_name": "ENETUNREACH",
+        "exc_class": "OSError",
+        "message": "Network is unreachable",
+    }
+    with (
+        patch("aegis.evaluation.m4.m41.runtime_probes.docker_available", return_value=True),
+        patch(
+            "aegis.evaluation.m4.m41.runtime_probes.DockerSandboxRunner.run",
+            return_value=DockerExecutionResult(
+                "ok-diag",
+                0,
+                json.dumps({"tcp": sample_tcp, "dns": sample_dns}),
+                "",
+                False,
+                cleanup_verified=True,
+            ),
+        ),
+    ):
+        res_ok = run_docker_egress_probe("aegis-m41-worker:ci", tmp_path)
+    assert res_ok.status == "PASS"
+    assert res_ok.evidence["dns"] == sample_dns
+    assert res_ok.evidence["tcp"] == sample_tcp
 
     bad_results = [
         DockerExecutionResult("e1", 0, "{bad-json", "", False, cleanup_verified=True),
@@ -276,7 +334,7 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
         DockerExecutionResult(
             "e4",
             0,
-            '{"tcp":{"outcome":"ENETUNREACH"},"dns":{"outcome":"DNS_FAILURE"}}',
+            '{"tcp":{"outcome":"ENETUNREACH"},"dns":{"outcome":"EAI_AGAIN"}}',
             "",
             False,
             cleanup_verified=False,
