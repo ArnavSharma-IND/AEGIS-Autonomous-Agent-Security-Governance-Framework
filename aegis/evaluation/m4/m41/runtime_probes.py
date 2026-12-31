@@ -10,7 +10,6 @@ Every probe distinguishes explicitly between:
 from __future__ import annotations
 
 import argparse
-import errno as _errno
 import json
 import os
 import platform
@@ -402,16 +401,24 @@ def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 120) -> 
     )
 
 
-ACCEPTED_TCP_ISOLATION_OUTCOMES = frozenset(
-    {"ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
-)
+# Explicit Linux container errno namespace (asm-generic/errno-base.h and
+# asm-generic/errno.h) used by the python:3.12-slim worker container.
+# Do NOT validate container-produced numeric errno values against the host's
+# Python ``errno`` module, because Windows/macOS numeric codes differ from Linux
+# (e.g. ENETUNREACH is 101 on Linux vs 10051 on Windows).
+LINUX_CONTAINER_ERRNO_CODES: dict[str, int] = {
+    "EPERM": 1,
+    "EACCES": 13,
+    "ENETUNREACH": 101,
+    "EHOSTUNREACH": 113,
+}
+
+ACCEPTED_TCP_ISOLATION_OUTCOMES = frozenset(LINUX_CONTAINER_ERRNO_CODES.keys())
 # Only direct kernel network-unreachable / policy-denied errors from a controlled
 # UDP DNS query to a fixed external resolver IP prove DNS network isolation.
 # getaddrinfo() (EAI_NONAME / EAI_AGAIN) is recorded as supplementary diagnostics
 # only and is NOT accepted as independent proof of isolation.
-ACCEPTED_DNS_UDP_ISOLATION_OUTCOMES = frozenset(
-    {"ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
-)
+ACCEPTED_DNS_UDP_ISOLATION_OUTCOMES = frozenset(LINUX_CONTAINER_ERRNO_CODES.keys())
 
 DOCKER_EGRESS_PROBE_CODE = """\
 import errno
@@ -584,12 +591,12 @@ def _validate_egress_entry(
         and not isinstance(err_no, bool)
         and isinstance(err_no, int)
     ):
-        expected_errno = getattr(_errno, err_name, None)
+        expected_errno = LINUX_CONTAINER_ERRNO_CODES.get(err_name)
         if not isinstance(expected_errno, int):
-            reasons.append(f"{label}.errno_name '{err_name}' has no matching errno constant")
+            reasons.append(f"{label}.errno_name '{err_name}' has no Linux container errno mapping")
         elif err_no != expected_errno:
             reasons.append(
-                f"{label}.errno {err_no} does not match {err_name} ({expected_errno})"
+                f"{label}.errno {err_no} does not match Linux {err_name} ({expected_errno})"
             )
 
     exc_class = entry.get("exc_class")

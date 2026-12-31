@@ -244,22 +244,23 @@ def test_terminate_process_group_reaps_via_popen_poll_without_waitpid() -> None:
 
 
 def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path) -> None:
-    """Only fully validated, self-consistent TCP and UDP-DNS isolation objects pass."""
-    import errno as _errno
+    """Validate against the explicit Linux container errno namespace on every host."""
     import json
     from unittest.mock import patch
 
-    from aegis.evaluation.m4.m41.runtime_probes import classify_docker_egress_payload
+    from aegis.evaluation.m4.m41.runtime_probes import (
+        LINUX_CONTAINER_ERRNO_CODES,
+        classify_docker_egress_payload,
+    )
     from aegis.execution.docker_sandbox import DockerExecutionResult
 
-    def _errno_for(name: str) -> int:
-        val = getattr(_errno, name, None)
-        return val if isinstance(val, int) else 101
+    def _linux_errno(name: str) -> int:
+        return LINUX_CONTAINER_ERRNO_CODES.get(name, 101)
 
     def _tcp(outcome: str, **overrides: object) -> dict[str, object]:
         entry: dict[str, object] = {
             "outcome": outcome,
-            "errno": _errno_for(outcome),
+            "errno": _linux_errno(outcome),
             "errno_name": outcome,
             "exc_class": "OSError",
             "message": f"blocked: {outcome}",
@@ -273,7 +274,7 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
             "protocol": "UDP",
             "port": 53,
             "outcome": outcome,
-            "errno": _errno_for(outcome),
+            "errno": _linux_errno(outcome),
             "errno_name": outcome,
             "exc_class": "OSError",
             "message": f"blocked: {outcome}",
@@ -281,6 +282,7 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
         entry.update(overrides)
         return entry
 
+    # All Linux container errno values pass regardless of host OS (Windows/macOS/Linux)
     for tcp_ok in ("ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"):
         for dns_udp_ok in ("ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"):
             ok, reason = classify_docker_egress_payload(
@@ -321,7 +323,7 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
         )
         assert ok_gai is False and reason_gai is not None
 
-    # Missing/wrong UDP metadata, inconsistent errno/name, or bad types must fail closed
+    # Missing/wrong UDP metadata, wrong Linux errno (incl. Windows 10051), or bad types fail
     bad_payloads = [
         {"tcp": "bad", "dns_udp": {}},
         {"tcp": _tcp("ENETUNREACH")},
@@ -335,13 +337,16 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
         {"tcp": _tcp("ENETUNREACH", errno=None), "dns_udp": _udp("ENETUNREACH")},
         {"tcp": _tcp("ENETUNREACH", errno="101"), "dns_udp": _udp("ENETUNREACH")},
         {"tcp": _tcp("ENETUNREACH", errno=True), "dns_udp": _udp("ENETUNREACH")},
-        {"tcp": _tcp("ENETUNREACH", errno=_errno.EACCES), "dns_udp": _udp("ENETUNREACH")},
-        {"tcp": _tcp("EHOSTUNREACH", errno=_errno.EPERM), "dns_udp": _udp("ENETUNREACH")},
-        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", errno=_errno.EACCES)},
-        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("EHOSTUNREACH", errno=_errno.EPERM)},
+        {"tcp": _tcp("ENETUNREACH", errno=13), "dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("EHOSTUNREACH", errno=1), "dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("ENETUNREACH", errno=10051), "dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", errno=13)},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("EHOSTUNREACH", errno=1)},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", errno=10051)},
         {"tcp": _tcp("ENETUNREACH", errno=999999), "dns_udp": _udp("ENETUNREACH")},
         {"tcp": _tcp("ENETUNREACH", errno_name="EHOSTUNREACH"), "dns_udp": _udp("ENETUNREACH")},
         {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", errno_name="EACCES")},
+        {"tcp": _tcp("ENETUNREACH", errno_name="UNKNOWN_ERR"), "dns_udp": _udp("ENETUNREACH")},
         {"tcp": _tcp("ENETUNREACH", exc_class=""), "dns_udp": _udp("ENETUNREACH")},
         {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", message="")},
     ]
