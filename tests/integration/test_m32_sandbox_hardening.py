@@ -236,7 +236,7 @@ def test_build_hardened_docker_command_contains_required_flags(tmp_path: Path) -
     tmpfs_val = argv[argv.index("--tmpfs") + 1]
     assert "noexec" in tmpfs_val and "nosuid" in tmpfs_val and "nodev" in tmpfs_val
     mount_val = argv[argv.index("--mount") + 1]
-    assert mount_val.endswith(",ro")
+    assert mount_val.endswith(",readonly")
     assert "docker.sock" not in " ".join(argv)
 
 

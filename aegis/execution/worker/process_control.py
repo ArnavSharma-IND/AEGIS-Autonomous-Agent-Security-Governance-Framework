@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import signal
@@ -251,19 +252,35 @@ class WindowsJobObject:
         self.close()
 
 
+def _try_reap_pid(pid: int | None) -> None:
+    """Non-blocking reap of a direct child PID so a zombie leader cannot keep PGID alive."""
+    if pid is None or pid <= 0 or os.name == "nt":
+        return
+    waitpid = getattr(os, "waitpid", None)
+    wnohang = getattr(os, "WNOHANG", 0)
+    if waitpid is None:
+        return
+    with contextlib.suppress(ChildProcessError, OSError):
+        waitpid(pid, wnohang)
+
+
 def terminate_process_group(
     pgid: int,
     *,
     grace_seconds: float = 0.5,
     verify_seconds: float = 0.5,
+    reap_pid: int | None = None,
 ) -> bool:
     """Terminate a POSIX process group with SIGTERM -> grace -> SIGKILL -> verify gone.
 
     Polls ``os.killpg(pgid, 0)`` rather than ``os.kill(pgid, 0)`` so surviving
     descendants keep the cleanup loop active even after the group leader exits.
-    After ``SIGKILL``, polls again up to ``verify_seconds`` to confirm the group
-    has actually disappeared. Returns ``True`` only when disappearance is confirmed;
-    returns ``False`` on invalid/self PGID, ``PermissionError``, or verification timeout.
+    When ``reap_pid`` is supplied, calls non-blocking ``os.waitpid(reap_pid, WNOHANG)``
+    during polling so an exited direct-child leader is reaped instead of remaining
+    a zombie that artificially keeps ``pgid`` alive. After ``SIGKILL``, polls again
+    up to ``verify_seconds`` to confirm the group has actually disappeared. Returns
+    ``True`` only when disappearance is confirmed; returns ``False`` on invalid/self
+    PGID, ``PermissionError``, or verification timeout.
     """
     if os.name == "nt":
         return True
@@ -277,11 +294,13 @@ def terminate_process_group(
     try:
         killpg(pgid, signal.SIGTERM)
     except ProcessLookupError:
+        _try_reap_pid(reap_pid)
         return True
     except PermissionError:
         return False
     deadline = time.monotonic() + max(0.0, grace_seconds)
     while time.monotonic() < deadline:
+        _try_reap_pid(reap_pid)
         try:
             killpg(pgid, 0)
         except ProcessLookupError:
@@ -292,12 +311,14 @@ def terminate_process_group(
     try:
         killpg(pgid, sigkill)
     except ProcessLookupError:
+        _try_reap_pid(reap_pid)
         return True
     except PermissionError:
         return False
     # Post-SIGKILL disappearance verification (do not assume delivery == exit)
     verify_deadline = time.monotonic() + max(0.0, verify_seconds)
     while True:
+        _try_reap_pid(reap_pid)
         try:
             killpg(pgid, 0)
         except ProcessLookupError:

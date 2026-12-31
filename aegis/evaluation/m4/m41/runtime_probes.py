@@ -150,7 +150,7 @@ def run_posix_descendant_cleanup_probe(tmp_dir: Path) -> ProbeResult:
                 break
         time.sleep(0.05)
     if not gc_pid_str:
-        terminate_process_group(proc.pid)
+        terminate_process_group(proc.pid, reap_pid=proc.pid)
         proc.wait(timeout=5.0)
         return ProbeResult(
             probe_name="posix_descendant_cleanup",
@@ -161,16 +161,26 @@ def run_posix_descendant_cleanup_probe(tmp_dir: Path) -> ProbeResult:
         )
     gc_pid = int(gc_pid_str)
     gc_alive_before = _pid_alive_posix(gc_pid)
-    verified = terminate_process_group(proc.pid, grace_seconds=0.3, verify_seconds=1.0)
-    proc.wait(timeout=5.0)
+    verified = terminate_process_group(
+        proc.pid,
+        grace_seconds=0.3,
+        verify_seconds=1.0,
+        reap_pid=proc.pid,
+    )
+    parent_rc: int | None
+    try:
+        parent_rc = proc.wait(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        parent_rc = None
     gc_alive_after = _pid_alive_posix(gc_pid)
-    ok = verified and gc_alive_before and (not gc_alive_after)
+    ok = verified and (parent_rc is not None) and gc_alive_before and (not gc_alive_after)
     return ProbeResult(
         probe_name="posix_descendant_cleanup",
         status="PASS" if ok else "FAIL",
         platform_name=platform.platform(),
         evidence={
             "parent_pid": proc.pid,
+            "parent_returncode": parent_rc,
             "grandchild_pid": gc_pid,
             "gc_alive_before": gc_alive_before,
             "gc_alive_after": gc_alive_after,
@@ -391,6 +401,35 @@ def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 120) -> 
     )
 
 
+DOCKER_EGRESS_PROBE_CODE = """\
+import json
+import socket
+
+res = {}
+s = socket.socket()
+s.settimeout(2)
+try:
+    s.connect(("1.1.1.1", 80))
+    res["tcp"] = "CONNECTED"
+except TimeoutError as e:
+    res["tcp"] = f"TIMEOUT:{e}"
+except ConnectionRefusedError as e:
+    res["tcp"] = f"REFUSED:{e.errno}:{e}"
+except OSError as e:
+    res["tcp"] = f"BLOCKED:{e.errno}:{e}"
+finally:
+    s.close()
+
+try:
+    socket.getaddrinfo("example.com", 80)
+    res["dns"] = "RESOLVED"
+except OSError as e:
+    res["dns"] = f"BLOCKED:{e.errno}:{e}"
+
+print(json.dumps(res))
+"""
+
+
 def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
     """Run live TCP and DNS egress probes inside a hardened --network none Docker container."""
     if not docker_available():
@@ -400,17 +439,6 @@ def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
             platform_name=platform.platform(),
             evidence={"reason": "Docker daemon unavailable"},
         )
-    probe_code = (
-        "import json, socket; "
-        "res = {}; "
-        "s = socket.socket(); s.settimeout(2); "
-        "try: s.connect(('1.1.1.1', 80)); res['tcp'] = 'CONNECTED'\n"
-        "except OSError as e: res['tcp'] = f'BLOCKED:{e.errno}:{e}'\n"
-        "finally: s.close()\n"
-        "try: socket.getaddrinfo('example.com', 80); res['dns'] = 'RESOLVED'\n"
-        "except OSError as e: res['dns'] = f'BLOCKED:{e.errno}:{e}'\n"
-        "print(json.dumps(res))"
-    )
     cfg = DockerSandboxConfig(
         image=image,
         workspace_dir=workspace_dir,
@@ -418,7 +446,7 @@ def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
         writable_workspace=False,
     )
     runner = DockerSandboxRunner(cfg)
-    dres = runner.run(["python", "-c", probe_code])
+    dres = runner.run(["python", "-c", DOCKER_EGRESS_PROBE_CODE])
     if dres.timed_out or dres.returncode != 0 or not dres.cleanup_verified:
         return ProbeResult(
             probe_name="docker_network_egress",
@@ -430,13 +458,31 @@ def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
                 "timed_out": dres.timed_out,
                 "cleanup_verified": dres.cleanup_verified,
                 "cleanup_error": dres.cleanup_error,
-                "stderr": dres.stderr,
+                "stdout": (dres.stdout or "")[:512],
+                "stderr": (dres.stderr or "")[:512],
             },
             error="Container egress probe failed to execute or clean up",
         )
-    payload = json.loads(dres.stdout.strip())
-    tcp_blocked = str(payload.get("tcp", "")).startswith("BLOCKED:")
-    dns_blocked = str(payload.get("dns", "")).startswith("BLOCKED:")
+    try:
+        payload = json.loads(dres.stdout.strip())
+    except json.JSONDecodeError as exc:
+        return ProbeResult(
+            probe_name="docker_network_egress",
+            status="FAIL",
+            platform_name=platform.platform(),
+            evidence={
+                "container_name": dres.container_name,
+                "returncode": dres.returncode,
+                "cleanup_verified": dres.cleanup_verified,
+                "stdout": (dres.stdout or "")[:512],
+                "stderr": (dres.stderr or "")[:512],
+            },
+            error=f"Malformed egress probe JSON output: {exc}",
+        )
+    tcp_val = str(payload.get("tcp", ""))
+    dns_val = str(payload.get("dns", ""))
+    tcp_blocked = tcp_val.startswith("BLOCKED:")
+    dns_blocked = dns_val.startswith("BLOCKED:")
     ok = tcp_blocked and dns_blocked and dres.cleanup_verified
     return ProbeResult(
         probe_name="docker_network_egress",
@@ -444,9 +490,11 @@ def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
         platform_name=platform.platform(),
         evidence={
             "container_name": dres.container_name,
-            "tcp": payload.get("tcp"),
-            "dns": payload.get("dns"),
+            "tcp": tcp_val,
+            "dns": dns_val,
+            "returncode": dres.returncode,
             "cleanup_verified": dres.cleanup_verified,
+            "stderr": (dres.stderr or "")[:512],
         },
         error=None if ok else "Unexpected outbound network reachability inside container",
     )
@@ -492,7 +540,16 @@ def run_docker_worker_auth_probe(image: str, workspace_dir: Path) -> ProbeResult
         )
     from aegis.core.enums import EnforcementDecisionType, OperationType
 
-    (workspace_dir / "ci_probe.txt").write_text("m41-docker-auth-ok", encoding="utf-8")
+    # Dedicated read-only workspace subdir with least-privilege traverse/read perms
+    # so non-root container user 65534:65534 (nobody:nogroup) can read ci_probe.txt
+    # without broadening the parent temporary directory or running as root.
+    auth_ws = workspace_dir / "docker_auth_ws"
+    auth_ws.mkdir(parents=True, exist_ok=True)
+    probe_file = auth_ws / "ci_probe.txt"
+    probe_file.write_text("m41-docker-auth-ok", encoding="utf-8")
+    if os.name != "nt":
+        os.chmod(auth_ws, 0o755)
+        os.chmod(probe_file, 0o644)
     secret = os.urandom(32)
     wrong_secret = os.urandom(32)
     launch_id = f"m41-{uuid4().hex[:8]}"
@@ -522,7 +579,12 @@ def run_docker_worker_auth_probe(image: str, workspace_dir: Path) -> ProbeResult
     good_frame = len(secret).to_bytes(4, "big") + secret + raw_req
     bad_frame = len(wrong_secret).to_bytes(4, "big") + wrong_secret + raw_req
 
-    cfg = DockerSandboxConfig(image=image, workspace_dir=workspace_dir, timeout_seconds=15.0)
+    cfg = DockerSandboxConfig(
+        image=image,
+        workspace_dir=auth_ws,
+        timeout_seconds=15.0,
+        writable_workspace=False,
+    )
     runner = DockerSandboxRunner(cfg)
     cmd = [
         "python",

@@ -90,7 +90,9 @@ def build_hardened_docker_command(
     if not command or not all(isinstance(c, str) and c for c in command):
         raise ExecutionBoundaryError("Docker command must be a non-empty list of strings")
     ws = config.workspace_dir.resolve()
-    mode = "rw" if config.writable_workspace else "ro"
+    mount_spec = f"type=bind,src={ws},dst=/workspace"
+    if not config.writable_workspace:
+        mount_spec += ",readonly"
     return [
         "docker",
         "run",
@@ -116,7 +118,7 @@ def build_hardened_docker_command(
         "--tmpfs",
         f"/tmp:rw,noexec,nosuid,nodev,size={config.tmpfs_size}",
         "--mount",
-        f"type=bind,src={ws},dst=/workspace,{mode}",
+        mount_spec,
         "--workdir",
         "/workspace",
         config.image,

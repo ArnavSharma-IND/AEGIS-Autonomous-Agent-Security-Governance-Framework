@@ -151,3 +151,76 @@ def test_concurrent_dir_swap_race_detects_vulnerable_and_passes_hardened(tmp_pat
     assert res_hard["blocked_reads"] >= 1
 
 
+def test_docker_egress_probe_code_is_valid_python() -> None:
+    """Catch SyntaxError in the container egress probe source on every OS."""
+    from aegis.evaluation.m4.m41.runtime_probes import DOCKER_EGRESS_PROBE_CODE
+
+    compiled = compile(DOCKER_EGRESS_PROBE_CODE, "<docker_egress_probe>", "exec")
+    assert compiled is not None
+
+
+def test_docker_mount_syntax_omits_invalid_rw_and_uses_readonly(tmp_path: Path) -> None:
+    """Ensure Docker --mount syntax never emits invalid standalone ',rw' option."""
+    from aegis.execution.docker_sandbox import DockerSandboxConfig, build_hardened_docker_command
+
+    cfg_rw = DockerSandboxConfig(
+        image="aegis-test:ci", workspace_dir=tmp_path, writable_workspace=True
+    )
+    cmd_rw = build_hardened_docker_command(cfg_rw, ["python", "-V"], container_name="c-rw")
+    mount_rw = cmd_rw[cmd_rw.index("--mount") + 1]
+    assert ",rw" not in mount_rw
+    assert "readonly" not in mount_rw
+    assert "type=bind,src=" in mount_rw and ",dst=/workspace" in mount_rw
+
+    cfg_ro = DockerSandboxConfig(
+        image="aegis-test:ci", workspace_dir=tmp_path, writable_workspace=False
+    )
+    cmd_ro = build_hardened_docker_command(cfg_ro, ["python", "-V"], container_name="c-ro")
+    mount_ro = cmd_ro[cmd_ro.index("--mount") + 1]
+    assert mount_ro.endswith(",dst=/workspace,readonly")
+
+
+def test_terminate_process_group_reaps_leader_before_polling() -> None:
+    """Verify reap_pid invokes non-blocking waitpid so zombie leaders don't stall PGID cleanup."""
+    from unittest.mock import patch
+
+    from aegis.execution.worker.process_control import terminate_process_group
+
+    calls: list[tuple[str, int]] = []
+    reaped = False
+
+    def fake_killpg(pgid: int, sig: int) -> None:
+        calls.append(("killpg", sig))
+        if sig == 0 and reaped:
+            raise ProcessLookupError()
+
+    def fake_waitpid(pid: int, options: int) -> tuple[int, int]:
+        nonlocal reaped
+        calls.append(("waitpid", pid))
+        reaped = True
+        return (pid, 0)
+
+    with (
+        patch("aegis.execution.worker.process_control.os.name", "posix"),
+        patch(
+            "aegis.execution.worker.process_control.os.killpg",
+            side_effect=fake_killpg,
+            create=True,
+        ),
+        patch(
+            "aegis.execution.worker.process_control.os.getpgrp",
+            return_value=99999,
+            create=True,
+        ),
+        patch(
+            "aegis.execution.worker.process_control.os.waitpid",
+            side_effect=fake_waitpid,
+            create=True,
+        ),
+        patch("aegis.execution.worker.process_control.os.WNOHANG", 1, create=True),
+    ):
+        ok = terminate_process_group(55555, grace_seconds=0.2, verify_seconds=0.2, reap_pid=55555)
+    assert ok is True
+    assert ("waitpid", 55555) in calls
+
+
