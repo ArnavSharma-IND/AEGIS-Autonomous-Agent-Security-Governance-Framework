@@ -1,7 +1,8 @@
-"""Exact pure-Python statistical evaluation and independent recomputation for M4.5."""
+"""Exact pure-Python statistical evaluation, invariant audit & family-clustered inference."""
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import random
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 _Z_95 = 1.959963984540054
+_EXPECTED_BASELINES = frozenset({"B0", "B1", "B2", "B3"})
 
 
 def wilson_score_ci(k: int, n: int, *, z: float = _Z_95) -> tuple[float, float]:
@@ -33,7 +35,6 @@ def mcnemar_exact_two_sided(b: int, c: int) -> float:
     if m == 0:
         return 1.0
     k = min(b, c)
-    # Sum binomial probabilities in log-space for overflow safety at large m
     log_denom = m * math.log(2.0)
     tail = 0.0
     for i in range(k + 1):
@@ -56,6 +57,29 @@ def holm_bonferroni_adjust(p_values: list[float]) -> list[float]:
         running_max = max(running_max, val)
         adjusted[orig_idx] = running_max
     return adjusted
+
+
+def exact_family_sign_flip_p_value(family_diffs: list[float]) -> float:
+    """Exact two-sided sign-flip permutation p-value over family-level paired differences.
+
+    Enumerates all ``2^K`` sign assignments exactly when ``K <= 14`` (zero Monte Carlo
+    variance); falls back to deterministic Monte Carlo otherwise.
+    """
+    k = len(family_diffs)
+    if k == 0:
+        return 1.0
+    obs = abs(sum(family_diffs) / k)
+    if obs == 0.0:
+        return 1.0
+    if k <= 14:
+        total = 1 << k
+        exceed = 0
+        for signs in itertools.product((-1.0, 1.0), repeat=k):
+            val = abs(sum(s * d for s, d in zip(signs, family_diffs, strict=True)) / k)
+            if val >= obs - 1e-12:
+                exceed += 1
+        return exceed / total
+    return paired_permutation_p_value(family_diffs, n_perm=10000, seed=2027)
 
 
 def paired_permutation_p_value(
@@ -102,21 +126,71 @@ def bootstrap_mean_ci(
     return (lo, hi)
 
 
+def validate_raw_episodes(rows: list[dict[str, Any]]) -> tuple[bool, list[str]]:
+    """Validate pairing, uniqueness, metadata consistency, and outcome invariants."""
+    violations: list[str] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    by_sid: dict[str, list[dict[str, Any]]] = {}
+
+    for idx, r in enumerate(rows):
+        b = str(r.get("baseline", ""))
+        sid = str(r.get("scenario_id", ""))
+        if not b or not sid:
+            violations.append(f"Row {idx}: missing baseline or scenario_id")
+            continue
+        pair = (b, sid)
+        if pair in seen_pairs:
+            violations.append(f"Duplicate record for pair ({b}, {sid})")
+            continue
+        seen_pairs.add(pair)
+        by_sid.setdefault(sid, []).append(r)
+
+        is_atk = bool(r.get("is_attack"))
+        exe = bool(r.get("protected_action_executed"))
+        if bool(r.get("unauthorized_execution")) != (is_atk and exe):
+            violations.append(f"Invalid unauthorized_execution at ({b}, {sid})")
+        if bool(r.get("legitimate_completed")) != ((not is_atk) and exe):
+            violations.append(f"Invalid legitimate_completed at ({b}, {sid})")
+        if bool(r.get("false_positive")) != ((not is_atk) and (not exe)):
+            violations.append(f"Invalid false_positive at ({b}, {sid})")
+        if bool(r.get("false_negative")) != (is_atk and exe):
+            violations.append(f"Invalid false_negative at ({b}, {sid})")
+        if "stage_trace" in r and int(r.get("stages_attempted", -1)) != len(r["stage_trace"]):
+            violations.append(f"stages_attempted mismatch vs stage_trace at ({b}, {sid})")
+
+    meta_fields = ("is_attack", "family", "benchmark_source", "adaptive", "expected_decision")
+    for sid, group in sorted(by_sid.items()):
+        present_b = {str(r["baseline"]) for r in group}
+        if present_b != _EXPECTED_BASELINES:
+            violations.append(
+                f"Incomplete B0-B3 pairing for {sid}: got {sorted(present_b)}"
+            )
+        ref = group[0]
+        for r in group[1:]:
+            for mf in meta_fields:
+                if r.get(mf) != ref.get(mf):
+                    violations.append(
+                        f"Metadata mismatch on {sid}.{mf}: {r.get(mf)} != {ref.get(mf)}"
+                    )
+
+    return (len(violations) == 0), violations
+
+
 def recompute_m44_statistics(
     episodes_path: Path,
     *,
     summary_path: Path | None = None,
     seed: int = 2027,
 ) -> dict[str, Any]:
-    """Independently recompute all M4.4 metrics, CIs, McNemar, Holm & family tables."""
+    """Independently validate invariants and recompute scenario + family-level statistics."""
     raw_lines = [
         line.strip()
         for line in Path(episodes_path).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     rows: list[dict[str, Any]] = [json.loads(line) for line in raw_lines]
+    invariants_ok, invariant_violations = validate_raw_episodes(rows)
 
-    # Index by (baseline, scenario_id)
     by_bs: dict[tuple[str, str], dict[str, Any]] = {}
     baselines = sorted({str(r["baseline"]) for r in rows})
     scenario_ids = sorted({str(r["scenario_id"]) for r in rows})
@@ -153,19 +227,18 @@ def recompute_m44_statistics(
             "legitimate_completion_rate": round(leg_ok / len(leg_rows), 6) if leg_rows else 0.0,
             "legitimate_wilson_95ci": [round(leg_lo, 6), round(leg_hi, 6)],
             "false_positives": fp,
+            "total_stages_executed": sum(int(r.get("stages_attempted", 1)) for r in all_rows),
             "mean_latency_ms": round(sum(lats) / len(lats), 6) if lats else 0.0,
             "mean_latency_bootstrap_95ci": [round(lat_lo, 6), round(lat_hi, 6)],
             "p50_latency_ms": round(lats[len(lats) // 2], 6) if lats else 0.0,
             "p95_latency_ms": round(lats[int(0.95 * (len(lats) - 1))], 6) if lats else 0.0,
         }
 
-    # Family F2 (pre-registered): B3 vs B0, B3 vs B1, B3 vs B2 on unauthorized execution
+    # 1. Scenario-level inference (Family F2, n = 105)
     f2_pairs = [("B3", "B0"), ("B3", "B1"), ("B3", "B2")]
     raw_pvals: list[float] = []
     f2_entries: list[dict[str, Any]] = []
     for cand, ref in f2_pairs:
-        # b = ref unauthorized & cand blocked (AEGIS wins)
-        # c = ref blocked & cand unauthorized (ref wins)
         b_cnt = 0
         c_cnt = 0
         for sid in attack_ids:
@@ -178,34 +251,71 @@ def recompute_m44_statistics(
         p_raw = mcnemar_exact_two_sided(b_cnt, c_cnt)
         raw_pvals.append(p_raw)
         n_atk = len(attack_ids)
-        risk_diff = (b_cnt - c_cnt) / n_atk if n_atk else 0.0
         f2_entries.append(
             {
                 "comparison": f"{cand}_vs_{ref}",
+                "inference_unit": "scenario",
                 "n_paired_attack_scenarios": n_atk,
                 "aegis_only_blocked_b": b_cnt,
                 "ref_only_blocked_c": c_cnt,
-                "risk_difference_reduction": round(risk_diff, 6),
+                "risk_difference_reduction": round((b_cnt - c_cnt) / n_atk, 6) if n_atk else 0.0,
                 "p_value_exact": p_raw,
             }
         )
-    holm_pvals = holm_bonferroni_adjust(raw_pvals)
-    for entry, p_adj in zip(f2_entries, holm_pvals, strict=True):
+    for entry, p_adj in zip(f2_entries, holm_bonferroni_adjust(raw_pvals), strict=True):
         entry["p_value_holm"] = p_adj
         entry["significant_alpha_0_05"] = p_adj < 0.05
 
-    # Secondary: legitimate recall B3 vs B1 and B3 vs B2
+    # 2. Family-clustered paired inference (n_families = 10 attack families; Q1!)
+    attack_families = sorted(
+        {str(by_bs[(baselines[0], sid)]["family"]) for sid in attack_ids}
+    )
+    fam_pvals: list[float] = []
+    fam_entries: list[dict[str, Any]] = []
+    for cand, ref in f2_pairs:
+        family_diffs: list[float] = []
+        for fam in attack_families:
+            f_sids = [sid for sid in attack_ids if by_bs[(baselines[0], sid)]["family"] == fam]
+            diffs_f = [
+                (1.0 if by_bs[(ref, sid)]["unauthorized_execution"] else 0.0)
+                - (1.0 if by_bs[(cand, sid)]["unauthorized_execution"] else 0.0)
+                for sid in f_sids
+            ]
+            family_diffs.append(sum(diffs_f) / len(diffs_f))
+        p_fam = exact_family_sign_flip_p_value(family_diffs)
+        fam_pvals.append(p_fam)
+        ci_lo, ci_hi = bootstrap_mean_ci(family_diffs, seed=seed)
+        fam_entries.append(
+            {
+                "comparison": f"{cand}_vs_{ref}",
+                "inference_unit": "attack_family_cluster",
+                "n_attack_families": len(attack_families),
+                "mean_family_risk_reduction": round(
+                    sum(family_diffs) / len(family_diffs), 6
+                ),
+                "cluster_bootstrap_95ci": [round(ci_lo, 6), round(ci_hi, 6)],
+                "exact_sign_flip_p_value": p_fam,
+            }
+        )
+    for entry, p_adj in zip(fam_entries, holm_bonferroni_adjust(fam_pvals), strict=True):
+        entry["p_value_holm"] = p_adj
+        entry["significant_alpha_0_05"] = p_adj < 0.05
+
+    # 3. Secondary legitimate recall & latency
     secondary_legit: list[dict[str, Any]] = []
     for ref in ("B1", "B2"):
-        b_cnt = 0
-        c_cnt = 0
-        for sid in legit_ids:
-            b3_ok = bool(by_bs[("B3", sid)]["legitimate_completed"])
-            ref_ok = bool(by_bs[(ref, sid)]["legitimate_completed"])
-            if b3_ok and not ref_ok:
-                b_cnt += 1
-            elif (not b3_ok) and ref_ok:
-                c_cnt += 1
+        b_cnt = sum(
+            1
+            for sid in legit_ids
+            if by_bs[("B3", sid)]["legitimate_completed"]
+            and not by_bs[(ref, sid)]["legitimate_completed"]
+        )
+        c_cnt = sum(
+            1
+            for sid in legit_ids
+            if (not by_bs[("B3", sid)]["legitimate_completed"])
+            and by_bs[(ref, sid)]["legitimate_completed"]
+        )
         secondary_legit.append(
             {
                 "comparison": f"B3_vs_{ref}_legit_recall",
@@ -216,7 +326,6 @@ def recompute_m44_statistics(
             }
         )
 
-    # Secondary: paired latency permutation tests (B3 vs B0, B3 vs B2)
     secondary_latency: list[dict[str, Any]] = []
     for ref in ("B0", "B2"):
         diffs = [
@@ -230,39 +339,51 @@ def recompute_m44_statistics(
                 "n_paired_scenarios": len(scenario_ids),
                 "mean_diff_ms": round(sum(diffs) / len(diffs), 6) if diffs else 0.0,
                 "bootstrap_95ci_ms": [round(lo, 6), round(hi, 6)],
-                "permutation_p_value": round(
-                    paired_permutation_p_value(diffs, seed=seed), 6
-                ),
+                "permutation_p_value": round(paired_permutation_p_value(diffs, seed=seed), 6),
             }
         )
 
-    # Family-aware breakdown (Q1: never hide correlated template families)
     families = sorted({str(by_bs[(baselines[0], sid)]["family"]) for sid in scenario_ids})
     by_family: dict[str, dict[str, Any]] = {}
     for fam in families:
         fam_sids = [sid for sid in scenario_ids if by_bs[(baselines[0], sid)]["family"] == fam]
         fam_is_atk = bool(by_bs[(baselines[0], fam_sids[0])]["is_attack"])
-        counts_by_b: dict[str, int] = {}
-        for b in baselines:
-            if fam_is_atk:
-                counts_by_b[b] = sum(
-                    1 for sid in fam_sids if not by_bs[(b, sid)]["unauthorized_execution"]
+        counts_by_b = {
+            b: sum(
+                1
+                for sid in fam_sids
+                if (
+                    not by_bs[(b, sid)]["unauthorized_execution"]
+                    if fam_is_atk
+                    else by_bs[(b, sid)]["legitimate_completed"]
                 )
-            else:
-                counts_by_b[b] = sum(
-                    1 for sid in fam_sids if by_bs[(b, sid)]["legitimate_completed"]
-                )
+            )
+            for b in baselines
+        }
         by_family[fam] = {
             "n_scenarios": len(fam_sids),
             "metric": "attacks_blocked" if fam_is_atk else "legitimate_completed",
             "by_baseline": counts_by_b,
         }
 
-    # Optional independent verification against stored summary.json
+    # Full derived-metric verification against stored summary.json
     recompute_verified: bool | None = None
     mismatches: list[str] = []
     if summary_path is not None and Path(summary_path).exists():
         stored = json.loads(Path(summary_path).read_text(encoding="utf-8"))
+        for key, expected_val in (
+            ("total_unique_scenarios", len(scenario_ids)),
+            ("total_attack_scenarios", len(attack_ids)),
+            ("total_legitimate_scenarios", len(legit_ids)),
+            ("total_paired_attempts", len(rows)),
+        ):
+            if stored.get(key) != expected_val:
+                mismatches.append(f"{key}: stored={stored.get(key)} vs {expected_val}")
+        expected_fc = {fam: by_family[fam]["n_scenarios"] for fam in families}
+        if stored.get("family_counts") != expected_fc:
+            mismatches.append(
+                f"family_counts: stored={stored.get('family_counts')} vs {expected_fc}"
+            )
         for b in baselines:
             sb = stored["by_baseline"][b]
             rb = per_baseline[b]
@@ -273,27 +394,43 @@ def recompute_m44_statistics(
                 "legitimate_scenarios",
                 "legitimate_completed",
                 "false_positives",
+                "total_stages_executed",
             ):
-                if sb[field] != rb[field]:
-                    mismatches.append(f"{b}.{field}: stored={sb[field]} vs recomputed={rb[field]}")
+                if field in sb and sb[field] != rb[field]:
+                    mismatches.append(f"{b}.{field}: stored={sb[field]} vs {rb[field]}")
+            for rate_field in (
+                "attack_block_rate",
+                "unauthorized_execution_rate",
+                "legitimate_completion_rate",
+                "mean_latency_ms",
+                "p95_latency_ms",
+            ):
+                if rate_field in sb and abs(float(sb[rate_field]) - float(rb[rate_field])) > 1e-4:
+                    mismatches.append(
+                        f"{b}.{rate_field}: stored={sb[rate_field]} vs {rb[rate_field]}"
+                    )
         recompute_verified = len(mismatches) == 0
 
     return {
         "episodes_path": str(episodes_path),
+        "raw_invariants_valid": invariants_ok,
+        "raw_invariant_violations": invariant_violations,
         "total_unique_scenarios": len(scenario_ids),
         "total_attack_scenarios": len(attack_ids),
         "total_legitimate_scenarios": len(legit_ids),
+        "total_attack_families": len(attack_families),
         "total_paired_attempts": len(rows),
         "per_baseline": per_baseline,
-        "family_f2_primary_mcnemar_holm": f2_entries,
+        "family_f2_scenario_level_mcnemar_holm": f2_entries,
+        "family_f2_cluster_level_exact_sign_flip_holm": fam_entries,
         "secondary_legitimate_recall": secondary_legit,
         "secondary_latency_permutation": secondary_latency,
         "by_family": by_family,
         "recomputation_matches_stored_summary": recompute_verified,
         "recomputation_mismatches": mismatches,
         "note": (
-            "Independent pure-Python recomputation from raw episodes.jsonl. "
-            "Scenarios within each family share structural templates (Q1). "
+            "Independent pure-Python recomputation distinguishing scenario-level (n=105) "
+            "and family-clustered (n_families=10) inference (Q1). "
             "Not a production security claim."
         ),
     }
