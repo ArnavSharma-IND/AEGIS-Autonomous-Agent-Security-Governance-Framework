@@ -388,3 +388,142 @@ def test_optimistic_version_conflict_and_concurrent_writes(tmp_path: Path) -> No
         t.join(timeout=10.0)
     assert errors == []
     store.close()
+
+
+def _resign_record_row(
+    store: PersistentTaintedMemoryStore,
+    entry_id: str,
+    *,
+    parent_ids: list[str],
+    taint_level: TaintLevel | None = None,
+) -> None:
+    """Update parent_ids (and optional taint) in SQLite with a valid test HMAC."""
+    import json
+
+    from aegis.memory.store import _canonical_record_payload
+
+    conn = sqlite3.connect(str(store.db_path))
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT * FROM memory_records WHERE entry_id = ?", (entry_id,)).fetchone()
+    assert row is not None
+    new_parents_json = json.dumps(parent_ids, separators=(",", ":"))
+    new_taint = int(taint_level) if taint_level is not None else int(row["taint_level"])
+    payload = _canonical_record_payload(
+        entry_id=str(row["entry_id"]),
+        workflow_id=str(row["workflow_id"]),
+        namespace=str(row["namespace"]),
+        key=str(row["key"]),
+        value_json=str(row["value_json"]),
+        taint_level=new_taint,
+        source=str(row["source"]),
+        source_id=str(row["source_id"]),
+        origin_ref=row["origin_ref"],
+        agent_id=str(row["agent_id"]),
+        parent_ids_json=new_parents_json,
+        previous_entry_id=row["previous_entry_id"],
+        transformation=str(row["transformation"]),
+        delegated_from_agent=row["delegated_from_agent"],
+        sanitization_grant_id=row["sanitization_grant_id"],
+        created_at_epoch=float(row["created_at_epoch"]),
+        version=int(row["version"]),
+    )
+    sig = store._sign(payload)
+    conn.execute(
+        "UPDATE memory_records SET parent_ids_json = ?, taint_level = ?, hmac_sha256 = ? "
+        "WHERE entry_id = ?",
+        (new_parents_json, new_taint, sig, entry_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_lineage_cycle_detection_and_valid_diamond_dag(tmp_path: Path) -> None:
+    store, _ = _new_store(tmp_path)
+    ctrl = CrossAgentProvenanceController(store)
+
+    # 1. Valid shared-ancestor diamond DAG: root -> (left, right) -> leaf
+    root = store.write(
+        workflow_id="wf-dag",
+        namespace="ns",
+        key="root",
+        value="external",
+        source=ProvenanceSource.EXTERNAL_WEB_CONTENT,
+        source_id="web-dag",
+        agent_id="a1",
+    )
+    left = store.summarize(
+        workflow_id="wf-dag",
+        namespace="ns",
+        key="left",
+        parent_ids=[root.entry_id],
+        summary_value="left summary",
+        agent_id="a1",
+        source_id="s-left",
+    )
+    right = store.summarize(
+        workflow_id="wf-dag",
+        namespace="ns",
+        key="right",
+        parent_ids=[root.entry_id],
+        summary_value="right summary",
+        agent_id="a1",
+        source_id="s-right",
+    )
+    leaf = store.summarize(
+        workflow_id="wf-dag",
+        namespace="ns",
+        key="leaf",
+        parent_ids=[left.entry_id, right.entry_id],
+        summary_value="leaf summary",
+        agent_id="a1",
+        source_id="s-leaf",
+    )
+    ok_dag, issues_dag = ctrl.verify_lineage_chain(
+        leaf.entry_id, workflow_id="wf-dag", namespace="ns", agent_id="a1"
+    )
+    assert ok_dag is True and issues_dag == []
+
+    # 2. Direct self-cycle must fail closed
+    self_rec = store.write(
+        workflow_id="wf-cyc",
+        namespace="ns",
+        key="self",
+        value="x",
+        source=ProvenanceSource.USER_PROMPT,
+        source_id="u-self",
+        agent_id="a1",
+    )
+    _resign_record_row(store, self_rec.entry_id, parent_ids=[self_rec.entry_id])
+    ok_self, issues_self = ctrl.verify_lineage_chain(
+        self_rec.entry_id, workflow_id="wf-cyc", namespace="ns", agent_id="a1"
+    )
+    assert ok_self is False
+    assert any("cycle" in i.lower() for i in issues_self)
+
+    # 3. Multi-node cycle (node_a <-> node_b) must fail closed
+    node_a = store.write(
+        workflow_id="wf-cyc2",
+        namespace="ns",
+        key="a",
+        value="a",
+        source=ProvenanceSource.USER_PROMPT,
+        source_id="u-a",
+        agent_id="a1",
+    )
+    node_b = store.write(
+        workflow_id="wf-cyc2",
+        namespace="ns",
+        key="b",
+        value="b",
+        source=ProvenanceSource.USER_PROMPT,
+        source_id="u-b",
+        agent_id="a1",
+        parent_ids=[node_a.entry_id],
+    )
+    _resign_record_row(store, node_a.entry_id, parent_ids=[node_b.entry_id])
+    ok_multi, issues_multi = ctrl.verify_lineage_chain(
+        node_b.entry_id, workflow_id="wf-cyc2", namespace="ns", agent_id="a1"
+    )
+    assert ok_multi is False
+    assert any("cycle" in i.lower() for i in issues_multi)
+    store.close()

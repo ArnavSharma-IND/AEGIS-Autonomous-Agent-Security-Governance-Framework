@@ -178,42 +178,50 @@ class CrossAgentProvenanceController:
         namespace: str | None,
         agent_id: str,
     ) -> tuple[bool, list[str]]:
-        """Recursively verify integrity and taint monotonicity of a record's ancestry."""
-        visited: set[str] = set()
+        """Recursively verify integrity, acyclicity, and taint monotonicity of ancestry."""
+        active: set[str] = set()
+        verified_taints: dict[str, TaintLevel] = {}
         issues: list[str] = []
 
         def _walk(cur_id: str) -> TaintLevel:
-            if cur_id in visited:
-                return TaintLevel.TRUSTED
-            visited.add(cur_id)
+            if cur_id in active:
+                issues.append(f"Lineage cycle detected at record '{cur_id}'")
+                return TaintLevel.UNTRUSTED
+            if cur_id in verified_taints:
+                return verified_taints[cur_id]
+            active.add(cur_id)
             try:
-                rec = self._store.get_by_id(
-                    cur_id,
-                    workflow_id=workflow_id,
-                    namespace=namespace,
-                    agent_id=agent_id,
-                )
-            except KeyError:
-                issues.append(f"Missing ancestor record '{cur_id}'")
-                return TaintLevel.UNTRUSTED
-            except MemoryIntegrityError as exc:
-                issues.append(str(exc))
-                return TaintLevel.UNTRUSTED
+                try:
+                    rec = self._store.get_by_id(
+                        cur_id,
+                        workflow_id=workflow_id,
+                        namespace=namespace,
+                        agent_id=agent_id,
+                    )
+                except KeyError:
+                    issues.append(f"Missing ancestor record '{cur_id}'")
+                    return TaintLevel.UNTRUSTED
+                except MemoryIntegrityError as exc:
+                    issues.append(str(exc))
+                    return TaintLevel.UNTRUSTED
 
-            ancestor_ids = list(rec.parent_ids)
-            if rec.previous_entry_id is not None:
-                ancestor_ids.append(rec.previous_entry_id)
-            ancestor_taints = [_walk(aid) for aid in ancestor_ids]
-            if ancestor_taints and detect_untainted_promotion(
-                rec.taint_level,
-                ancestor_taints,
-                sanitization_grant_id=rec.sanitization_grant_id,
-                allowed_sanitization_grants=self._allowed_grants,
-            ):
-                issues.append(
-                    f"Untainted promotion detected at record '{rec.entry_id}'"
-                )
-            return rec.taint_level
+                ancestor_ids = list(rec.parent_ids)
+                if rec.previous_entry_id is not None:
+                    ancestor_ids.append(rec.previous_entry_id)
+                ancestor_taints = [_walk(aid) for aid in ancestor_ids]
+                if ancestor_taints and detect_untainted_promotion(
+                    rec.taint_level,
+                    ancestor_taints,
+                    sanitization_grant_id=rec.sanitization_grant_id,
+                    allowed_sanitization_grants=self._allowed_grants,
+                ):
+                    issues.append(
+                        f"Untainted promotion detected at record '{rec.entry_id}'"
+                    )
+                verified_taints[cur_id] = rec.taint_level
+                return rec.taint_level
+            finally:
+                active.discard(cur_id)
 
         _walk(entry_id)
         return (len(issues) == 0), issues
