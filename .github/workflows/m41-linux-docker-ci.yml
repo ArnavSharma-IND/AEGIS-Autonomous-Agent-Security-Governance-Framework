@@ -65,6 +65,13 @@ jobs:
           docker build -t "${AEGIS_M41_DOCKER_IMAGE}" . \
             2>&1 | tee "${AEGIS_M41_LOG_DIR}/docker_build.log"
 
+      - name: Run structured M4.1 runtime probes (all 4 must PASS)
+        run: |
+          python -m aegis.evaluation.m4.m41.runtime_probes \
+            --output "${AEGIS_M41_LOG_DIR}/linux_docker_probe_report.json" \
+            --require-pass \
+            2>&1 | tee "${AEGIS_M41_LOG_DIR}/m41_probes.log"
+
       - name: Run M4.1 Linux and Docker security tests (zero skips required)
         run: |
           python -m pytest tests/integration/test_m41_linux_docker.py \

@@ -81,3 +81,30 @@ def test_m41_docker_worker_stdin_frame_auth(tmp_path: Path) -> None:
         return
     res = run_docker_worker_auth_probe(_DOCKER_IMAGE, tmp_path)
     assert res.status == "PASS", f"{res.error}: {res.evidence}"
+
+
+def test_m41_docker_worker_auth_probe_fails_closed_on_bad_outputs(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    from aegis.execution.docker_sandbox import DockerExecutionResult
+
+    cases = [
+        DockerExecutionResult("c1", 0, "", "empty err", False, cleanup_verified=True),
+        DockerExecutionResult("c2", 0, "{not-json", "bad json", False, cleanup_verified=True),
+        DockerExecutionResult("c3", -1, "", "timed out", True, cleanup_verified=True),
+        DockerExecutionResult(
+            "c4", 0, "{}", "cleanup err", False, cleanup_verified=False, cleanup_error="rm failed"
+        ),
+    ]
+    for bad_res in cases:
+        with (
+            patch("aegis.evaluation.m4.m41.runtime_probes.docker_available", return_value=True),
+            patch(
+                "aegis.evaluation.m4.m41.runtime_probes.DockerSandboxRunner.run",
+                return_value=bad_res,
+            ),
+        ):
+            out = run_docker_worker_auth_probe("aegis-m41-worker:ci", tmp_path)
+            assert out.status == "FAIL"
+            assert out.error is not None
+

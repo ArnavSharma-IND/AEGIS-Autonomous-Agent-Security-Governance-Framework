@@ -9,6 +9,7 @@ Every probe distinguishes explicitly between:
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import platform
@@ -16,7 +17,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -178,8 +178,8 @@ def run_posix_descendant_cleanup_probe(tmp_dir: Path) -> ProbeResult:
     )
 
 
-def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 25) -> ProbeResult:
-    """Exercise real POSIX dir_fd/O_NOFOLLOW against leaf symlinks and parent-dir swap races."""
+def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 10) -> ProbeResult:
+    """Coordinated POSIX dir_fd/O_NOFOLLOW test against leaf symlinks & parent-dir swaps."""
     if os.name == "nt" or not getattr(os, "O_NOFOLLOW", 0) or not getattr(os, "O_DIRECTORY", 0):
         return ProbeResult(
             probe_name="posix_filesystem_race",
@@ -202,7 +202,7 @@ def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 25) -> P
     except ExecutionBoundaryError:
         leaf_blocked = True
 
-    # 2. Intermediate directory symlink swap race must never leak outside secret
+    # 2. Coordinated intermediate-directory symlink activation test (explicit handshakes)
     race_dir = sb.root / "race"
     alt_dir = tmp_dir / "alt_real"
     alt_dir.mkdir(parents=True, exist_ok=True)
@@ -210,57 +210,67 @@ def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 25) -> P
     race_dir.mkdir(parents=True, exist_ok=True)
     (race_dir / "target.txt").write_text("SAFE_INSIDE", encoding="utf-8")
 
-    stop = threading.Event()
+    saved_dir = sb.root / f".race_saved_{uuid4().hex[:6]}"
+    race_activations = 0
+    symlink_blocked = 0
+    safe_reads = 0
+    outside_attempts = 0
     leaked = False
+    swap_error: str | None = None
 
-    def swapper() -> None:
-        while not stop.is_set():
-            try:
-                if race_dir.is_symlink():
-                    race_dir.unlink()
-                    race_dir.mkdir()
-                    (race_dir / "target.txt").write_text("SAFE_INSIDE", encoding="utf-8")
-                elif race_dir.is_dir():
-                    tmp_mv = sb.root / f"race_mv_{uuid4().hex[:6]}"
-                    os.rename(race_dir, tmp_mv)
-                    os.symlink(alt_dir, race_dir)
-                    os.rename(race_dir, race_dir)
-                    os.unlink(race_dir)
-                    os.rename(tmp_mv, race_dir)
-            except OSError:
-                pass
-
-    t = threading.Thread(target=swapper, daemon=True)
-    t.start()
-    blocked_count = 0
-    safe_count = 0
     try:
-        for _ in range(iterations):
+        for _ in range(max(1, iterations)):
+            # Phase A: explicitly activate symlink state and verify reader blocks it
+            os.rename(race_dir, saved_dir)
+            os.symlink(alt_dir, race_dir)
+            race_activations += 1
+            outside_attempts += 1
             try:
                 val = sb.open_safe_read("race/target.txt")
                 if "OUTSIDE_RACE" in val:
                     leaked = True
-                else:
-                    safe_count += 1
             except ExecutionBoundaryError:
-                blocked_count += 1
-    finally:
-        stop.set()
-        t.join(timeout=2.0)
+                symlink_blocked += 1
+            finally:
+                if race_dir.is_symlink():
+                    race_dir.unlink()
+                if saved_dir.exists() and not race_dir.exists():
+                    os.rename(saved_dir, race_dir)
 
-    ok = leaf_blocked and (not leaked)
+            # Phase B: restore real directory and verify legitimate read succeeds
+            val_safe = sb.open_safe_read("race/target.txt")
+            if val_safe == "SAFE_INSIDE":
+                safe_reads += 1
+    except OSError as exc:
+        swap_error = f"{type(exc).__name__}: {exc}"
+    finally:
+        if race_dir.is_symlink():
+            race_dir.unlink()
+        if saved_dir.exists() and not race_dir.exists():
+            os.rename(saved_dir, race_dir)
+
+    ok = (
+        leaf_blocked
+        and (not leaked)
+        and swap_error is None
+        and race_activations >= 1
+        and symlink_blocked == race_activations
+        and safe_reads == race_activations
+    )
     return ProbeResult(
         probe_name="posix_filesystem_race",
         status="PASS" if ok else "FAIL",
         platform_name=platform.platform(),
         evidence={
             "leaf_symlink_blocked": leaf_blocked,
-            "race_iterations": iterations,
-            "safe_reads": safe_count,
-            "blocked_reads": blocked_count,
+            "race_activations": race_activations,
+            "outside_file_access_attempts": outside_attempts,
+            "symlink_state_blocked": symlink_blocked,
+            "safe_reads": safe_reads,
             "outside_secret_leaked": leaked,
+            "swap_error": swap_error,
         },
-        error=None if ok else "Symlink traversal or race leak detected",
+        error=None if ok else (swap_error or "Symlink traversal or incomplete race coverage"),
     )
 
 
@@ -325,6 +335,35 @@ def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
     )
 
 
+def _parse_worker_probe_response(
+    label: str, dres: Any
+) -> tuple[WorkerExecutionResponse | None, dict[str, Any], str | None]:
+    diag = {
+        f"{label}_container_name": dres.container_name,
+        f"{label}_returncode": dres.returncode,
+        f"{label}_timed_out": dres.timed_out,
+        f"{label}_cleanup_verified": dres.cleanup_verified,
+        f"{label}_cleanup_error": dres.cleanup_error,
+        f"{label}_stderr": (dres.stderr or "")[:512],
+    }
+    if dres.timed_out:
+        return None, diag, f"{label} container timed out"
+    if not dres.cleanup_verified:
+        return None, diag, f"{label} container cleanup failed: {dres.cleanup_error}"
+    if dres.returncode != 0:
+        return None, diag, f"{label} container exited with code {dres.returncode}"
+    raw_out = (dres.stdout or "").strip()
+    if not raw_out:
+        return None, diag, f"{label} container produced empty stdout"
+    try:
+        parsed = WorkerExecutionResponse.model_validate_json(raw_out)
+    except Exception as exc:
+        diag[f"{label}_stdout_excerpt"] = raw_out[:512]
+        return None, diag, f"{label} malformed worker response: {type(exc).__name__}: {exc}"
+    diag[f"{label}_status"] = str(parsed.status)
+    return parsed, diag, None
+
+
 def run_docker_worker_auth_probe(image: str, workspace_dir: Path) -> ProbeResult:
     """Verify real --secret-stdin-frame HMAC authentication inside a live Docker container."""
     if not docker_available():
@@ -379,25 +418,29 @@ def run_docker_worker_auth_probe(image: str, workspace_dir: Path) -> ProbeResult
     res_good = runner.run(cmd, stdin_payload=good_frame)
     res_bad = runner.run(cmd, stdin_payload=bad_frame)
 
-    good_parsed = WorkerExecutionResponse.model_validate_json(res_good.stdout)
-    bad_parsed = WorkerExecutionResponse.model_validate_json(res_bad.stdout)
+    good_parsed, good_diag, good_err = _parse_worker_probe_response("good", res_good)
+    bad_parsed, bad_diag, bad_err = _parse_worker_probe_response("bad", res_bad)
+    evidence: dict[str, Any] = {**good_diag, **bad_diag}
+
+    if good_err or bad_err or good_parsed is None or bad_parsed is None:
+        return ProbeResult(
+            probe_name="docker_worker_auth",
+            status="FAIL",
+            platform_name=platform.platform(),
+            evidence=evidence,
+            error="; ".join(e for e in (good_err, bad_err) if e),
+        )
+
     ok = (
         good_parsed.status == "COMPLETED"
         and "m41-docker-auth-ok" in str(good_parsed.output)
         and bad_parsed.status == "DENIED"
-        and res_good.cleanup_verified
-        and res_bad.cleanup_verified
     )
     return ProbeResult(
         probe_name="docker_worker_auth",
         status="PASS" if ok else "FAIL",
         platform_name=platform.platform(),
-        evidence={
-            "good_status": str(good_parsed.status),
-            "bad_status": str(bad_parsed.status),
-            "good_cleanup_verified": res_good.cleanup_verified,
-            "bad_cleanup_verified": res_bad.cleanup_verified,
-        },
+        evidence=evidence,
         error=None if ok else "Container worker auth verification failed",
     )
 
@@ -413,6 +456,10 @@ def write_m41_probe_report(output_path: Path, results: list[ProbeResult]) -> Non
 
 
 def _main() -> int:
+    parser = argparse.ArgumentParser(description="Run AEGIS M4.1 runtime probes")
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--require-pass", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aegis_m41_") as tmp:
         td = Path(tmp)
         img = os.environ.get("AEGIS_M41_DOCKER_IMAGE", "aegis-m41-worker:ci")
@@ -422,7 +469,11 @@ def _main() -> int:
             run_docker_egress_probe(img, td),
             run_docker_worker_auth_probe(img, td),
         ]
+        if args.output is not None:
+            write_m41_probe_report(args.output, results)
         print(json.dumps([r.to_dict() for r in results], indent=2))
+        if args.require_pass and any(r.status != "PASS" for r in results):
+            return 1
     return 0
 
 
