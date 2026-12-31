@@ -10,6 +10,7 @@ Every probe distinguishes explicitly between:
 from __future__ import annotations
 
 import argparse
+import errno as _errno
 import json
 import os
 import platform
@@ -577,6 +578,19 @@ def _validate_egress_entry(
         reasons.append(
             f"{label}.errno_name '{err_name}' is inconsistent with outcome '{outcome}'"
         )
+    elif (
+        isinstance(outcome, str)
+        and outcome in allowed_outcomes
+        and not isinstance(err_no, bool)
+        and isinstance(err_no, int)
+    ):
+        expected_errno = getattr(_errno, err_name, None)
+        if not isinstance(expected_errno, int):
+            reasons.append(f"{label}.errno_name '{err_name}' has no matching errno constant")
+        elif err_no != expected_errno:
+            reasons.append(
+                f"{label}.errno {err_no} does not match {err_name} ({expected_errno})"
+            )
 
     exc_class = entry.get("exc_class")
     if not isinstance(exc_class, str) or not exc_class:
