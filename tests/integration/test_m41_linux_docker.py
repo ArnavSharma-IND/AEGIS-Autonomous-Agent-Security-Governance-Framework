@@ -244,23 +244,48 @@ def test_terminate_process_group_reaps_via_popen_poll_without_waitpid() -> None:
 
 
 def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path) -> None:
-    """Only direct TCP and UDP-DNS network-unreachable/policy errors prove isolation."""
+    """Only fully validated, self-consistent TCP and UDP-DNS isolation objects pass."""
     import json
     from unittest.mock import patch
 
     from aegis.evaluation.m4.m41.runtime_probes import classify_docker_egress_payload
     from aegis.execution.docker_sandbox import DockerExecutionResult
 
+    def _tcp(outcome: str, **overrides: object) -> dict[str, object]:
+        entry: dict[str, object] = {
+            "outcome": outcome,
+            "errno": 101,
+            "errno_name": outcome,
+            "exc_class": "OSError",
+            "message": f"blocked: {outcome}",
+        }
+        entry.update(overrides)
+        return entry
+
+    def _udp(outcome: str, **overrides: object) -> dict[str, object]:
+        entry: dict[str, object] = {
+            "destination": "1.1.1.1",
+            "protocol": "UDP",
+            "port": 53,
+            "outcome": outcome,
+            "errno": 101,
+            "errno_name": outcome,
+            "exc_class": "OSError",
+            "message": f"blocked: {outcome}",
+        }
+        entry.update(overrides)
+        return entry
+
     for tcp_ok in ("ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"):
         for dns_udp_ok in ("ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"):
             ok, reason = classify_docker_egress_payload(
-                {"tcp": {"outcome": tcp_ok}, "dns_udp": {"outcome": dns_udp_ok}}
+                {"tcp": _tcp(tcp_ok), "dns_udp": _udp(dns_udp_ok)}
             )
             assert ok is True and reason is None
 
     for tcp_bad in ("CONNECTED", "ECONNREFUSED", "TIMEOUT", "OS_ERROR", "UNEXPECTED_ERROR"):
         ok, reason = classify_docker_egress_payload(
-            {"tcp": {"outcome": tcp_bad}, "dns_udp": {"outcome": "ENETUNREACH"}}
+            {"tcp": _tcp(tcp_bad), "dns_udp": _udp("ENETUNREACH")}
         )
         assert ok is False and reason is not None
 
@@ -274,44 +299,49 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
         "UNEXPECTED_ERROR",
     ):
         ok, reason = classify_docker_egress_payload(
-            {"tcp": {"outcome": "ENETUNREACH"}, "dns_udp": {"outcome": dns_udp_bad}}
+            {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp(dns_udp_bad)}
         )
         assert ok is False and reason is not None
+
+    # Minimal two-outcome payload must fail closed
+    ok_min, reason_min = classify_docker_egress_payload(
+        {"tcp": {"outcome": "ENETUNREACH"}, "dns_udp": {"outcome": "ENETUNREACH"}}
+    )
+    assert ok_min is False and reason_min is not None
 
     # EAI_NONAME and EAI_AGAIN alone (without dns_udp isolation evidence) must fail
     for gai_only in ("EAI_NONAME", "EAI_AGAIN"):
         ok_gai, reason_gai = classify_docker_egress_payload(
-            {"tcp": {"outcome": "ENETUNREACH"}, "dns_getaddrinfo": {"outcome": gai_only}}
+            {"tcp": _tcp("ENETUNREACH"), "dns_getaddrinfo": {"outcome": gai_only}}
         )
         assert ok_gai is False and reason_gai is not None
 
-    # Malformed or incomplete payloads must fail closed
-    for bad_payload in (
+    # Missing/wrong UDP metadata or missing/inconsistent diagnostics must fail closed
+    bad_payloads = [
         {"tcp": "bad", "dns_udp": {}},
-        {"tcp": {"outcome": "ENETUNREACH"}},
-        {"dns_udp": {"outcome": "ENETUNREACH"}},
-    ):
+        {"tcp": _tcp("ENETUNREACH")},
+        {"dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", destination="8.8.8.8")},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", destination=None)},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", protocol="TCP")},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", port=5353)},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", port="53")},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", port=True)},
+        {"tcp": _tcp("ENETUNREACH", errno=None), "dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("ENETUNREACH", errno="101"), "dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("ENETUNREACH", errno=True), "dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("ENETUNREACH", errno_name="EHOSTUNREACH"), "dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", errno_name="EACCES")},
+        {"tcp": _tcp("ENETUNREACH", exc_class=""), "dns_udp": _udp("ENETUNREACH")},
+        {"tcp": _tcp("ENETUNREACH"), "dns_udp": _udp("ENETUNREACH", message="")},
+    ]
+    for bad_payload in bad_payloads:
         ok_mal, reason_mal = classify_docker_egress_payload(bad_payload)
         assert ok_mal is False and reason_mal is not None
 
     # Diagnostic fields (destination, protocol, port, errno, errno_name, exc_class, message)
-    sample_tcp = {
-        "outcome": "ENETUNREACH",
-        "errno": 101,
-        "errno_name": "ENETUNREACH",
-        "exc_class": "OSError",
-        "message": "Network is unreachable",
-    }
-    sample_udp = {
-        "destination": "1.1.1.1",
-        "protocol": "UDP",
-        "port": 53,
-        "outcome": "ENETUNREACH",
-        "errno": 101,
-        "errno_name": "ENETUNREACH",
-        "exc_class": "OSError",
-        "message": "Network is unreachable",
-    }
+    sample_tcp = _tcp("ENETUNREACH", message="Network is unreachable")
+    sample_udp = _udp("ENETUNREACH", message="Network is unreachable")
     sample_gai = {
         "outcome": "EAI_AGAIN",
         "errno": -3,
@@ -352,7 +382,7 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
         DockerExecutionResult(
             "e4",
             0,
-            '{"tcp":{"outcome":"ENETUNREACH"},"dns_udp":{"outcome":"ENETUNREACH"}}',
+            json.dumps({"tcp": sample_tcp, "dns_udp": sample_udp}),
             "",
             False,
             cleanup_verified=False,

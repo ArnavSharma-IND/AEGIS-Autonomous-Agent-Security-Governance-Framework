@@ -539,28 +539,79 @@ print(json.dumps(res))
 """
 
 
+def _validate_egress_entry(
+    label: str,
+    entry: object,
+    allowed_outcomes: frozenset[str],
+    *,
+    require_udp_meta: bool = False,
+) -> list[str]:
+    """Strictly validate structure, types, and consistency of a probe outcome object."""
+    if not isinstance(entry, dict):
+        return [f"{label} entry must be an object"]
+    reasons: list[str] = []
+
+    if require_udp_meta:
+        dest = entry.get("destination")
+        if not isinstance(dest, str) or dest != "1.1.1.1":
+            reasons.append(f"{label}.destination must equal '1.1.1.1'")
+        proto = entry.get("protocol")
+        if not isinstance(proto, str) or proto != "UDP":
+            reasons.append(f"{label}.protocol must equal 'UDP'")
+        port = entry.get("port")
+        if isinstance(port, bool) or not isinstance(port, int) or port != 53:
+            reasons.append(f"{label}.port must be integer 53")
+
+    outcome = entry.get("outcome")
+    if not isinstance(outcome, str) or outcome not in allowed_outcomes:
+        reasons.append(f"{label}.outcome '{outcome}' does not prove network isolation")
+
+    err_no = entry.get("errno")
+    if isinstance(err_no, bool) or not isinstance(err_no, int):
+        reasons.append(f"{label}.errno must be a non-null integer")
+
+    err_name = entry.get("errno_name")
+    if not isinstance(err_name, str) or not err_name:
+        reasons.append(f"{label}.errno_name must be a non-empty string")
+    elif isinstance(outcome, str) and outcome in allowed_outcomes and err_name != outcome:
+        reasons.append(
+            f"{label}.errno_name '{err_name}' is inconsistent with outcome '{outcome}'"
+        )
+
+    exc_class = entry.get("exc_class")
+    if not isinstance(exc_class, str) or not exc_class:
+        reasons.append(f"{label}.exc_class must be a non-empty string")
+
+    message = entry.get("message")
+    if not isinstance(message, str) or not message:
+        reasons.append(f"{label}.message must be a non-empty string")
+
+    return reasons
+
+
 def classify_docker_egress_payload(payload: dict[str, Any]) -> tuple[bool, str | None]:
     """Validate direct TCP and UDP-DNS egress outcomes against --network none.
 
     ``dns_getaddrinfo`` is preserved strictly as supplementary diagnostics;
     ``EAI_NONAME`` and ``EAI_AGAIN`` never satisfy DNS isolation on their own.
+    Requires full, type-checked, self-consistent diagnostic objects for both
+    ``tcp`` and ``dns_udp``.
     """
-    tcp = payload.get("tcp")
-    dns_udp = payload.get("dns_udp")
-    if not isinstance(tcp, dict) or not isinstance(dns_udp, dict):
-        return False, "Malformed egress payload: tcp and dns_udp entries must be objects"
-    tcp_outcome = str(tcp.get("outcome", ""))
-    dns_udp_outcome = str(dns_udp.get("outcome", ""))
-    tcp_ok = tcp_outcome in ACCEPTED_TCP_ISOLATION_OUTCOMES
-    dns_ok = dns_udp_outcome in ACCEPTED_DNS_UDP_ISOLATION_OUTCOMES
-    if tcp_ok and dns_ok:
-        return True, None
     reasons: list[str] = []
-    if not tcp_ok:
-        reasons.append(f"TCP outcome '{tcp_outcome}' does not prove network isolation")
-    if not dns_ok:
-        reasons.append(f"Direct UDP DNS outcome '{dns_udp_outcome}' does not prove isolation")
-    return False, "; ".join(reasons)
+    reasons.extend(
+        _validate_egress_entry("tcp", payload.get("tcp"), ACCEPTED_TCP_ISOLATION_OUTCOMES)
+    )
+    reasons.extend(
+        _validate_egress_entry(
+            "dns_udp",
+            payload.get("dns_udp"),
+            ACCEPTED_DNS_UDP_ISOLATION_OUTCOMES,
+            require_udp_meta=True,
+        )
+    )
+    if reasons:
+        return False, "; ".join(reasons)
+    return True, None
 
 
 def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
