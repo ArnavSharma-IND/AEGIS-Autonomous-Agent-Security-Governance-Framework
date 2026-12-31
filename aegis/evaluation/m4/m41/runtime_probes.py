@@ -17,7 +17,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -178,8 +180,159 @@ def run_posix_descendant_cleanup_probe(tmp_dir: Path) -> ProbeResult:
     )
 
 
-def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 10) -> ProbeResult:
-    """Coordinated POSIX dir_fd/O_NOFOLLOW test against leaf symlinks & parent-dir swaps."""
+def run_concurrent_dir_swap_race(
+    read_fn: Callable[[str], str],
+    sb_root: Path,
+    alt_dir: Path,
+    *,
+    iterations: int = 120,
+    symlink_fn: Callable[[Path, Path], None] | None = None,
+) -> dict[str, Any]:
+    """Run a synchronized concurrent reader-vs-mutator directory swap race.
+
+    Two OS threads coordinate via explicit barriers so that the mutator holds
+    an active symlink (or test-injected replacement) to ``alt_dir`` while the
+    reader concurrently executes ``read_fn("race/target.txt")``.
+    """
+    iters = max(1, iterations)
+    race_dir = sb_root / "race"
+    race_dir.mkdir(parents=True, exist_ok=True)
+    (race_dir / "target.txt").write_text("SAFE_INSIDE", encoding="utf-8")
+    saved_dir = sb_root / f".race_saved_{uuid4().hex[:6]}"
+    do_symlink: Callable[[Path, Path], None] = symlink_fn if symlink_fn is not None else os.symlink
+
+    active_barrier = threading.Barrier(2)
+    done_barrier = threading.Barrier(2)
+    restored_barrier = threading.Barrier(2)
+    mutator_active = threading.Event()
+    stop_event = threading.Event()
+    state_lock = threading.Lock()
+
+    reader_attempts = 0
+    overlapping_attempts = 0
+    symlink_activations = 0
+    blocked_reads = 0
+    safe_reads = 0
+    outside_secret_leaked = False
+    mutator_error: str | None = None
+    reader_error: str | None = None
+
+    def _cleanup_injected_race_dir() -> None:
+        if race_dir.is_symlink():
+            race_dir.unlink()
+        elif symlink_fn is not None and race_dir.exists():
+            shutil.rmtree(race_dir, ignore_errors=True)
+        if saved_dir.exists() and not race_dir.exists():
+            os.rename(saved_dir, race_dir)
+
+    def _abort_all() -> None:
+        stop_event.set()
+        for b in (active_barrier, done_barrier, restored_barrier):
+            b.abort()
+
+    def _mutator() -> None:
+        nonlocal symlink_activations, mutator_error
+        try:
+            for _ in range(iters):
+                if stop_event.is_set():
+                    break
+                os.rename(race_dir, saved_dir)
+                do_symlink(alt_dir, race_dir)
+                mutator_active.set()
+                with state_lock:
+                    symlink_activations += 1
+                active_barrier.wait(timeout=5.0)
+                done_barrier.wait(timeout=5.0)
+                mutator_active.clear()
+                _cleanup_injected_race_dir()
+                restored_barrier.wait(timeout=5.0)
+        except threading.BrokenBarrierError:
+            pass
+        except OSError as exc:
+            with state_lock:
+                mutator_error = f"{type(exc).__name__}: {exc}"
+            _abort_all()
+        finally:
+            mutator_active.clear()
+            try:
+                _cleanup_injected_race_dir()
+            except OSError as exc:
+                with state_lock:
+                    if mutator_error is None:
+                        mutator_error = f"cleanup {type(exc).__name__}: {exc}"
+
+    def _reader() -> None:
+        nonlocal reader_attempts, overlapping_attempts, blocked_reads
+        nonlocal safe_reads, outside_secret_leaked, reader_error
+        try:
+            for _ in range(iters):
+                if stop_event.is_set():
+                    break
+                active_barrier.wait(timeout=5.0)
+                with state_lock:
+                    reader_attempts += 1
+                    if mutator_active.is_set():
+                        overlapping_attempts += 1
+                try:
+                    val = read_fn("race/target.txt")
+                    if "OUTSIDE_RACE" in val:
+                        with state_lock:
+                            outside_secret_leaked = True
+                except ExecutionBoundaryError:
+                    with state_lock:
+                        blocked_reads += 1
+                except FileNotFoundError:
+                    pass
+                done_barrier.wait(timeout=5.0)
+                restored_barrier.wait(timeout=5.0)
+                try:
+                    val_safe = read_fn("race/target.txt")
+                    if val_safe == "SAFE_INSIDE":
+                        with state_lock:
+                            safe_reads += 1
+                except (ExecutionBoundaryError, FileNotFoundError):
+                    pass
+        except threading.BrokenBarrierError:
+            pass
+        except OSError as exc:
+            with state_lock:
+                reader_error = f"{type(exc).__name__}: {exc}"
+            _abort_all()
+
+    t_mut = threading.Thread(target=_mutator, name="aegis-m41-race-mutator", daemon=True)
+    t_rdr = threading.Thread(target=_reader, name="aegis-m41-race-reader", daemon=True)
+    try:
+        t_mut.start()
+        t_rdr.start()
+        t_mut.join(timeout=30.0)
+        t_rdr.join(timeout=30.0)
+    finally:
+        _abort_all()
+        t_mut.join(timeout=5.0)
+        t_rdr.join(timeout=5.0)
+        mutator_active.clear()
+        try:
+            _cleanup_injected_race_dir()
+        except OSError as exc:
+            if mutator_error is None:
+                mutator_error = f"final_cleanup {type(exc).__name__}: {exc}"
+
+    return {
+        "iterations": iters,
+        "reader_attempts": reader_attempts,
+        "overlapping_attempts": overlapping_attempts,
+        "symlink_activations": symlink_activations,
+        "blocked_reads": blocked_reads,
+        "safe_reads": safe_reads,
+        "outside_secret_leaked": outside_secret_leaked,
+        "mutator_error": mutator_error,
+        "reader_error": reader_error,
+        "threads_alive_after": t_mut.is_alive() or t_rdr.is_alive(),
+    }
+
+
+def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 120) -> ProbeResult:
+    """Concurrent POSIX dir_fd/O_NOFOLLOW test against leaf symlinks & parent-dir swaps."""
     if os.name == "nt" or not getattr(os, "O_NOFOLLOW", 0) or not getattr(os, "O_DIRECTORY", 0):
         return ProbeResult(
             probe_name="posix_filesystem_race",
@@ -202,75 +355,39 @@ def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 10) -> P
     except ExecutionBoundaryError:
         leaf_blocked = True
 
-    # 2. Coordinated intermediate-directory symlink activation test (explicit handshakes)
-    race_dir = sb.root / "race"
+    # 2. True concurrent intermediate-directory symlink swap race
     alt_dir = tmp_dir / "alt_real"
     alt_dir.mkdir(parents=True, exist_ok=True)
     (alt_dir / "target.txt").write_text("OUTSIDE_RACE", encoding="utf-8")
-    race_dir.mkdir(parents=True, exist_ok=True)
-    (race_dir / "target.txt").write_text("SAFE_INSIDE", encoding="utf-8")
 
-    saved_dir = sb.root / f".race_saved_{uuid4().hex[:6]}"
-    race_activations = 0
-    symlink_blocked = 0
-    safe_reads = 0
-    outside_attempts = 0
-    leaked = False
-    swap_error: str | None = None
-
-    try:
-        for _ in range(max(1, iterations)):
-            # Phase A: explicitly activate symlink state and verify reader blocks it
-            os.rename(race_dir, saved_dir)
-            os.symlink(alt_dir, race_dir)
-            race_activations += 1
-            outside_attempts += 1
-            try:
-                val = sb.open_safe_read("race/target.txt")
-                if "OUTSIDE_RACE" in val:
-                    leaked = True
-            except ExecutionBoundaryError:
-                symlink_blocked += 1
-            finally:
-                if race_dir.is_symlink():
-                    race_dir.unlink()
-                if saved_dir.exists() and not race_dir.exists():
-                    os.rename(saved_dir, race_dir)
-
-            # Phase B: restore real directory and verify legitimate read succeeds
-            val_safe = sb.open_safe_read("race/target.txt")
-            if val_safe == "SAFE_INSIDE":
-                safe_reads += 1
-    except OSError as exc:
-        swap_error = f"{type(exc).__name__}: {exc}"
-    finally:
-        if race_dir.is_symlink():
-            race_dir.unlink()
-        if saved_dir.exists() and not race_dir.exists():
-            os.rename(saved_dir, race_dir)
-
+    race = run_concurrent_dir_swap_race(
+        sb.open_safe_read, sb.root, alt_dir, iterations=iterations
+    )
     ok = (
         leaf_blocked
-        and (not leaked)
-        and swap_error is None
-        and race_activations >= 1
-        and symlink_blocked == race_activations
-        and safe_reads == race_activations
+        and (not race["outside_secret_leaked"])
+        and race["mutator_error"] is None
+        and race["reader_error"] is None
+        and (not race["threads_alive_after"])
+        and race["symlink_activations"] >= 1
+        and race["overlapping_attempts"] >= 1
+        and race["blocked_reads"] >= 1
+        and race["safe_reads"] >= 1
     )
     return ProbeResult(
         probe_name="posix_filesystem_race",
         status="PASS" if ok else "FAIL",
         platform_name=platform.platform(),
-        evidence={
-            "leaf_symlink_blocked": leaf_blocked,
-            "race_activations": race_activations,
-            "outside_file_access_attempts": outside_attempts,
-            "symlink_state_blocked": symlink_blocked,
-            "safe_reads": safe_reads,
-            "outside_secret_leaked": leaked,
-            "swap_error": swap_error,
-        },
-        error=None if ok else (swap_error or "Symlink traversal or incomplete race coverage"),
+        evidence={"leaf_symlink_blocked": leaf_blocked, **race},
+        error=(
+            None
+            if ok
+            else (
+                race["mutator_error"]
+                or race["reader_error"]
+                or "Symlink traversal or incomplete concurrent race coverage"
+            )
+        ),
     )
 
 

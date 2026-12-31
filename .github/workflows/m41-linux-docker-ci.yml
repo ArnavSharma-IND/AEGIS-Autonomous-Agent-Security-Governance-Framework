@@ -40,6 +40,7 @@ jobs:
 
       - name: Capture runner, kernel, Python, Docker, and package metadata
         run: |
+          set -euo pipefail
           mkdir -p "${AEGIS_M41_LOG_DIR}"
           {
             echo "=== DATE UTC ==="
@@ -62,11 +63,13 @@ jobs:
 
       - name: Build hardened AEGIS worker Docker image
         run: |
+          set -euo pipefail
           docker build -t "${AEGIS_M41_DOCKER_IMAGE}" . \
             2>&1 | tee "${AEGIS_M41_LOG_DIR}/docker_build.log"
 
       - name: Run structured M4.1 runtime probes (all 4 must PASS)
         run: |
+          set -euo pipefail
           python -m aegis.evaluation.m4.m41.runtime_probes \
             --output "${AEGIS_M41_LOG_DIR}/linux_docker_probe_report.json" \
             --require-pass \
@@ -74,12 +77,14 @@ jobs:
 
       - name: Run M4.1 Linux and Docker security tests (zero skips required)
         run: |
+          set -euo pipefail
           python -m pytest tests/integration/test_m41_linux_docker.py \
             -vv -rs --junitxml="${AEGIS_M41_LOG_DIR}/m41_junit.xml" \
             2>&1 | tee "${AEGIS_M41_LOG_DIR}/m41_pytest.log"
 
       - name: Run M3.2 sandbox regression tests on Linux
         run: |
+          set -euo pipefail
           python -m pytest tests/integration/test_m32_sandbox_hardening.py \
             tests/integration/test_m32_remediation.py \
             tests/integration/test_m32_final_remediation.py \
@@ -87,6 +92,7 @@ jobs:
 
       - name: Run static analysis (mypy + ruff)
         run: |
+          set -euo pipefail
           python -m mypy aegis 2>&1 | tee "${AEGIS_M41_LOG_DIR}/mypy.log"
           ruff check aegis/evaluation/m4/m41/ tests/integration/test_m41_linux_docker.py \
             2>&1 | tee "${AEGIS_M41_LOG_DIR}/ruff.log"

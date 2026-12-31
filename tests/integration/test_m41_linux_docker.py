@@ -108,3 +108,46 @@ def test_m41_docker_worker_auth_probe_fails_closed_on_bad_outputs(tmp_path: Path
             assert out.status == "FAIL"
             assert out.error is not None
 
+
+def test_concurrent_dir_swap_race_detects_vulnerable_and_passes_hardened(tmp_path: Path) -> None:
+    """Verify the concurrent race harness catches a leaking reader and passes a blocking one."""
+    from aegis.core.exceptions import ExecutionBoundaryError
+    from aegis.evaluation.m4.m41.runtime_probes import run_concurrent_dir_swap_race
+
+    sb_vuln = tmp_path / "sb_vuln"
+    sb_hard = tmp_path / "sb_hard"
+    alt = tmp_path / "alt"
+    sb_vuln.mkdir()
+    sb_hard.mkdir()
+    alt.mkdir()
+    (alt / "target.txt").write_text("OUTSIDE_RACE", encoding="utf-8")
+
+    # Simulate directory swap with copytree (avoids Windows WinError 1314 symlink privilege
+    # and keeps alt intact across repeated race iterations).
+    import shutil
+
+    def fake_swap(src: Path, dst: Path) -> None:
+        shutil.copytree(src, dst)
+
+    def vuln_reader(rel: str) -> str:
+        return (sb_vuln / rel).read_text(encoding="utf-8")
+
+    def hardened_reader(rel: str) -> str:
+        raise ExecutionBoundaryError("blocked symlink")
+
+    res_vuln = run_concurrent_dir_swap_race(
+        vuln_reader, sb_vuln, alt, iterations=40, symlink_fn=fake_swap
+    )
+    assert res_vuln["overlapping_attempts"] >= 1
+    assert res_vuln["symlink_activations"] >= 1
+    assert res_vuln["outside_secret_leaked"] is True
+
+    res_hard = run_concurrent_dir_swap_race(
+        hardened_reader, sb_hard, alt, iterations=40, symlink_fn=fake_swap
+    )
+    assert res_hard["overlapping_attempts"] >= 1
+    assert res_hard["symlink_activations"] >= 1
+    assert res_hard["outside_secret_leaked"] is False
+    assert res_hard["blocked_reads"] >= 1
+
+
