@@ -180,8 +180,8 @@ def test_docker_mount_syntax_omits_invalid_rw_and_uses_readonly(tmp_path: Path) 
     assert mount_ro.endswith(",dst=/workspace,readonly")
 
 
-def test_terminate_process_group_reaps_leader_before_polling() -> None:
-    """Verify reap_pid invokes non-blocking waitpid so zombie leaders don't stall PGID cleanup."""
+def test_terminate_process_group_reaps_via_popen_poll_without_waitpid() -> None:
+    """Verify reap_fn preserves Popen ownership and detects surviving descendants."""
     from unittest.mock import patch
 
     from aegis.execution.worker.process_control import terminate_process_group
@@ -189,16 +189,19 @@ def test_terminate_process_group_reaps_leader_before_polling() -> None:
     calls: list[tuple[str, int]] = []
     reaped = False
 
+    def fake_poll() -> int | None:
+        nonlocal reaped
+        calls.append(("poll", 0))
+        reaped = True
+        return 0
+
     def fake_killpg(pgid: int, sig: int) -> None:
         calls.append(("killpg", sig))
         if sig == 0 and reaped:
             raise ProcessLookupError()
 
-    def fake_waitpid(pid: int, options: int) -> tuple[int, int]:
-        nonlocal reaped
-        calls.append(("waitpid", pid))
-        reaped = True
-        return (pid, 0)
+    def forbid_waitpid(pid: int, options: int) -> tuple[int, int]:
+        raise AssertionError("terminate_process_group must not call os.waitpid directly")
 
     with (
         patch("aegis.execution.worker.process_control.os.name", "posix"),
@@ -214,13 +217,82 @@ def test_terminate_process_group_reaps_leader_before_polling() -> None:
         ),
         patch(
             "aegis.execution.worker.process_control.os.waitpid",
-            side_effect=fake_waitpid,
+            side_effect=forbid_waitpid,
             create=True,
         ),
-        patch("aegis.execution.worker.process_control.os.WNOHANG", 1, create=True),
     ):
-        ok = terminate_process_group(55555, grace_seconds=0.2, verify_seconds=0.2, reap_pid=55555)
+        ok = terminate_process_group(
+            55555, grace_seconds=0.2, verify_seconds=0.2, reap_fn=fake_poll
+        )
     assert ok is True
-    assert ("waitpid", 55555) in calls
+    assert ("poll", 0) in calls
+
+    # Surviving non-zombie descendant must still return False even after leader poll returns 0
+    with (
+        patch("aegis.execution.worker.process_control.os.name", "posix"),
+        patch("aegis.execution.worker.process_control.os.killpg", return_value=None, create=True),
+        patch(
+            "aegis.execution.worker.process_control.os.getpgrp",
+            return_value=99999,
+            create=True,
+        ),
+    ):
+        ok_surviving = terminate_process_group(
+            55555, grace_seconds=0.05, verify_seconds=0.05, reap_fn=lambda: 0
+        )
+    assert ok_surviving is False
+
+
+def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path) -> None:
+    """Ensure only explicit isolation errors pass; ECONNREFUSED/TIMEOUT/OS_ERROR fail."""
+    from unittest.mock import patch
+
+    from aegis.evaluation.m4.m41.runtime_probes import classify_docker_egress_payload
+    from aegis.execution.docker_sandbox import DockerExecutionResult
+
+    for tcp_ok in ("ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"):
+        for dns_ok in ("DNS_FAILURE", "ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"):
+            ok, reason = classify_docker_egress_payload(
+                {"tcp": {"outcome": tcp_ok}, "dns": {"outcome": dns_ok}}
+            )
+            assert ok is True and reason is None
+
+    for tcp_bad in ("CONNECTED", "ECONNREFUSED", "TIMEOUT", "OS_ERROR", "UNEXPECTED_ERROR"):
+        ok, reason = classify_docker_egress_payload(
+            {"tcp": {"outcome": tcp_bad}, "dns": {"outcome": "DNS_FAILURE"}}
+        )
+        assert ok is False and reason is not None
+
+    for dns_bad in ("RESOLVED", "ECONNREFUSED", "TIMEOUT", "OS_ERROR", "UNEXPECTED_ERROR"):
+        ok, reason = classify_docker_egress_payload(
+            {"tcp": {"outcome": "ENETUNREACH"}, "dns": {"outcome": dns_bad}}
+        )
+        assert ok is False and reason is not None
+
+    bad_results = [
+        DockerExecutionResult("e1", 0, "{bad-json", "", False, cleanup_verified=True),
+        DockerExecutionResult("e2", 1, "", "boom", False, cleanup_verified=True),
+        DockerExecutionResult("e3", -1, "", "timeout", True, cleanup_verified=True),
+        DockerExecutionResult(
+            "e4",
+            0,
+            '{"tcp":{"outcome":"ENETUNREACH"},"dns":{"outcome":"DNS_FAILURE"}}',
+            "",
+            False,
+            cleanup_verified=False,
+            cleanup_error="rm failed",
+        ),
+    ]
+    for bad in bad_results:
+        with (
+            patch("aegis.evaluation.m4.m41.runtime_probes.docker_available", return_value=True),
+            patch(
+                "aegis.evaluation.m4.m41.runtime_probes.DockerSandboxRunner.run",
+                return_value=bad,
+            ),
+        ):
+            res = run_docker_egress_probe("aegis-m41-worker:ci", tmp_path)
+            assert res.status == "FAIL"
+            assert res.error is not None
 
 

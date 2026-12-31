@@ -150,7 +150,7 @@ def run_posix_descendant_cleanup_probe(tmp_dir: Path) -> ProbeResult:
                 break
         time.sleep(0.05)
     if not gc_pid_str:
-        terminate_process_group(proc.pid, reap_pid=proc.pid)
+        terminate_process_group(proc.pid, reap_fn=proc.poll)
         proc.wait(timeout=5.0)
         return ProbeResult(
             probe_name="posix_descendant_cleanup",
@@ -165,7 +165,7 @@ def run_posix_descendant_cleanup_probe(tmp_dir: Path) -> ProbeResult:
         proc.pid,
         grace_seconds=0.3,
         verify_seconds=1.0,
-        reap_pid=proc.pid,
+        reap_fn=proc.poll,
     )
     parent_rc: int | None
     try:
@@ -401,33 +401,93 @@ def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 120) -> 
     )
 
 
+ACCEPTED_TCP_ISOLATION_OUTCOMES = frozenset(
+    {"ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
+)
+ACCEPTED_DNS_ISOLATION_OUTCOMES = frozenset(
+    {"DNS_FAILURE", "ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
+)
+
 DOCKER_EGRESS_PROBE_CODE = """\
+import errno
 import json
 import socket
+
+def _err_entry(outcome, exc):
+    err_no = getattr(exc, "errno", None)
+    return {
+        "outcome": outcome,
+        "errno": err_no,
+        "errno_name": errno.errorcode.get(err_no) if err_no is not None else None,
+        "exc_class": type(exc).__name__,
+        "message": str(exc),
+    }
+
+def _classify_os_error(exc):
+    err_no = getattr(exc, "errno", None)
+    if err_no == errno.ENETUNREACH:
+        return "ENETUNREACH"
+    if err_no == errno.EHOSTUNREACH:
+        return "EHOSTUNREACH"
+    if err_no == errno.EACCES:
+        return "EACCES"
+    if err_no == errno.EPERM:
+        return "EPERM"
+    if err_no == errno.ECONNREFUSED:
+        return "ECONNREFUSED"
+    return "OS_ERROR"
 
 res = {}
 s = socket.socket()
 s.settimeout(2)
 try:
     s.connect(("1.1.1.1", 80))
-    res["tcp"] = "CONNECTED"
+    res["tcp"] = {"outcome": "CONNECTED", "errno": None, "errno_name": None,
+                  "exc_class": None, "message": "TCP connect succeeded"}
 except TimeoutError as e:
-    res["tcp"] = f"TIMEOUT:{e}"
-except ConnectionRefusedError as e:
-    res["tcp"] = f"REFUSED:{e.errno}:{e}"
+    res["tcp"] = _err_entry("TIMEOUT", e)
 except OSError as e:
-    res["tcp"] = f"BLOCKED:{e.errno}:{e}"
+    res["tcp"] = _err_entry(_classify_os_error(e), e)
+except Exception as e:
+    res["tcp"] = _err_entry("UNEXPECTED_ERROR", e)
 finally:
     s.close()
 
 try:
     socket.getaddrinfo("example.com", 80)
-    res["dns"] = "RESOLVED"
+    res["dns"] = {"outcome": "RESOLVED", "errno": None, "errno_name": None,
+                  "exc_class": None, "message": "DNS resolution succeeded"}
+except socket.gaierror as e:
+    res["dns"] = _err_entry("DNS_FAILURE", e)
+except TimeoutError as e:
+    res["dns"] = _err_entry("TIMEOUT", e)
 except OSError as e:
-    res["dns"] = f"BLOCKED:{e.errno}:{e}"
+    res["dns"] = _err_entry(_classify_os_error(e), e)
+except Exception as e:
+    res["dns"] = _err_entry("UNEXPECTED_ERROR", e)
 
 print(json.dumps(res))
 """
+
+
+def classify_docker_egress_payload(payload: dict[str, Any]) -> tuple[bool, str | None]:
+    """Validate structured TCP/DNS egress probe output against --network none expectations."""
+    tcp = payload.get("tcp")
+    dns = payload.get("dns")
+    if not isinstance(tcp, dict) or not isinstance(dns, dict):
+        return False, "Malformed egress payload: tcp and dns entries must be objects"
+    tcp_outcome = str(tcp.get("outcome", ""))
+    dns_outcome = str(dns.get("outcome", ""))
+    tcp_ok = tcp_outcome in ACCEPTED_TCP_ISOLATION_OUTCOMES
+    dns_ok = dns_outcome in ACCEPTED_DNS_ISOLATION_OUTCOMES
+    if tcp_ok and dns_ok:
+        return True, None
+    reasons: list[str] = []
+    if not tcp_ok:
+        reasons.append(f"TCP outcome '{tcp_outcome}' does not prove network isolation")
+    if not dns_ok:
+        reasons.append(f"DNS outcome '{dns_outcome}' does not prove network isolation")
+    return False, "; ".join(reasons)
 
 
 def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
@@ -479,24 +539,35 @@ def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
             },
             error=f"Malformed egress probe JSON output: {exc}",
         )
-    tcp_val = str(payload.get("tcp", ""))
-    dns_val = str(payload.get("dns", ""))
-    tcp_blocked = tcp_val.startswith("BLOCKED:")
-    dns_blocked = dns_val.startswith("BLOCKED:")
-    ok = tcp_blocked and dns_blocked and dres.cleanup_verified
+    if not isinstance(payload, dict):
+        return ProbeResult(
+            probe_name="docker_network_egress",
+            status="FAIL",
+            platform_name=platform.platform(),
+            evidence={
+                "container_name": dres.container_name,
+                "returncode": dres.returncode,
+                "cleanup_verified": dres.cleanup_verified,
+                "stdout": (dres.stdout or "")[:512],
+            },
+            error="Malformed egress probe JSON output: expected object",
+        )
+    ok, reason = classify_docker_egress_payload(payload)
     return ProbeResult(
         probe_name="docker_network_egress",
-        status="PASS" if ok else "FAIL",
+        status="PASS" if (ok and dres.cleanup_verified) else "FAIL",
         platform_name=platform.platform(),
         evidence={
             "container_name": dres.container_name,
-            "tcp": tcp_val,
-            "dns": dns_val,
+            "tcp": payload.get("tcp"),
+            "dns": payload.get("dns"),
             "returncode": dres.returncode,
+            "timed_out": dres.timed_out,
             "cleanup_verified": dres.cleanup_verified,
+            "cleanup_error": dres.cleanup_error,
             "stderr": (dres.stderr or "")[:512],
         },
-        error=None if ok else "Unexpected outbound network reachability inside container",
+        error=None if (ok and dres.cleanup_verified) else reason,
     )
 
 
