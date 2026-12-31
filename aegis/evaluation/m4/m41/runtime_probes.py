@@ -404,12 +404,12 @@ def run_posix_filesystem_race_probe(tmp_dir: Path, *, iterations: int = 120) -> 
 ACCEPTED_TCP_ISOLATION_OUTCOMES = frozenset(
     {"ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
 )
-# Inside Docker --network none on Linux (Debian/glibc), getaddrinfo() with no
-# external route or reachable nameserver typically returns EAI_AGAIN or EAI_NONAME.
-# Other gaierror codes (e.g., EAI_FAIL, EAI_SYSTEM, EAI_MEMORY, EAI_BADFLAGS,
-# unknown DNS_GAIERROR) are NOT accepted as proof of network isolation.
-ACCEPTED_DNS_ISOLATION_OUTCOMES = frozenset(
-    {"EAI_AGAIN", "EAI_NONAME", "ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
+# Only direct kernel network-unreachable / policy-denied errors from a controlled
+# UDP DNS query to a fixed external resolver IP prove DNS network isolation.
+# getaddrinfo() (EAI_NONAME / EAI_AGAIN) is recorded as supplementary diagnostics
+# only and is NOT accepted as independent proof of isolation.
+ACCEPTED_DNS_UDP_ISOLATION_OUTCOMES = frozenset(
+    {"ENETUNREACH", "EHOSTUNREACH", "EACCES", "EPERM"}
 )
 
 DOCKER_EGRESS_PROBE_CODE = """\
@@ -435,20 +435,23 @@ for _name in (
     if _val is not None:
         _GAI_NAMES[_val] = _name
 
-def _err_entry(outcome, exc, *, errno_name_override=None):
+def _err_entry(outcome, exc, *, errno_name_override=None, extra=None):
     err_no = getattr(exc, "errno", None)
     err_name = (
         errno_name_override
         if errno_name_override is not None
         else (errno.errorcode.get(err_no) if err_no is not None else None)
     )
-    return {
+    entry = {
         "outcome": outcome,
         "errno": err_no,
         "errno_name": err_name,
         "exc_class": type(exc).__name__,
         "message": str(exc),
     }
+    if extra:
+        entry.update(extra)
+    return entry
 
 def _classify_os_error(exc):
     err_no = getattr(exc, "errno", None)
@@ -465,6 +468,8 @@ def _classify_os_error(exc):
     return "OS_ERROR"
 
 res = {}
+
+# 1. Direct TCP egress probe to fixed external IP
 s = socket.socket()
 s.settimeout(2)
 try:
@@ -480,45 +485,81 @@ except Exception as e:
 finally:
     s.close()
 
+# 2. Direct UDP DNS query to fixed external resolver IP (no hostname lookup)
+# Minimal RFC 1035 query for example.com IN A (ID=0x1234, RD=1, QDCOUNT=1)
+_DNS_DEST = "1.1.1.1"
+_DNS_PORT = 53
+_DNS_META = {"destination": _DNS_DEST, "protocol": "UDP", "port": _DNS_PORT}
+_DNS_QUERY = (
+    b"\\x12\\x34\\x01\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00"
+    b"\\x07example\\x03com\\x00\\x00\\x01\\x00\\x01"
+)
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+u.settimeout(2)
+try:
+    u.sendto(_DNS_QUERY, (_DNS_DEST, _DNS_PORT))
+    data, _ = u.recvfrom(512)
+    res["dns_udp"] = {
+        **_DNS_META,
+        "outcome": "RESPONSE_RECEIVED",
+        "errno": None,
+        "errno_name": None,
+        "exc_class": None,
+        "message": f"Received {len(data)} bytes from DNS resolver",
+    }
+except TimeoutError as e:
+    res["dns_udp"] = _err_entry("TIMEOUT", e, extra=_DNS_META)
+except OSError as e:
+    res["dns_udp"] = _err_entry(_classify_os_error(e), e, extra=_DNS_META)
+except Exception as e:
+    res["dns_udp"] = _err_entry("UNEXPECTED_ERROR", e, extra=_DNS_META)
+finally:
+    u.close()
+
+# 3. Supplementary getaddrinfo() diagnostics (NOT conclusive on its own)
 try:
     socket.getaddrinfo("example.com", 80)
-    res["dns"] = {"outcome": "RESOLVED", "errno": None, "errno_name": None,
-                  "exc_class": None, "message": "DNS resolution succeeded"}
+    res["dns_getaddrinfo"] = {"outcome": "RESOLVED", "errno": None, "errno_name": None,
+                              "exc_class": None, "message": "DNS resolution succeeded"}
 except socket.gaierror as e:
     _gai_name = _GAI_NAMES.get(getattr(e, "errno", None))
-    res["dns"] = _err_entry(
+    res["dns_getaddrinfo"] = _err_entry(
         _gai_name or "DNS_GAIERROR",
         e,
         errno_name_override=_gai_name,
     )
 except TimeoutError as e:
-    res["dns"] = _err_entry("TIMEOUT", e)
+    res["dns_getaddrinfo"] = _err_entry("TIMEOUT", e)
 except OSError as e:
-    res["dns"] = _err_entry(_classify_os_error(e), e)
+    res["dns_getaddrinfo"] = _err_entry(_classify_os_error(e), e)
 except Exception as e:
-    res["dns"] = _err_entry("UNEXPECTED_ERROR", e)
+    res["dns_getaddrinfo"] = _err_entry("UNEXPECTED_ERROR", e)
 
 print(json.dumps(res))
 """
 
 
 def classify_docker_egress_payload(payload: dict[str, Any]) -> tuple[bool, str | None]:
-    """Validate structured TCP/DNS egress probe output against --network none expectations."""
+    """Validate direct TCP and UDP-DNS egress outcomes against --network none.
+
+    ``dns_getaddrinfo`` is preserved strictly as supplementary diagnostics;
+    ``EAI_NONAME`` and ``EAI_AGAIN`` never satisfy DNS isolation on their own.
+    """
     tcp = payload.get("tcp")
-    dns = payload.get("dns")
-    if not isinstance(tcp, dict) or not isinstance(dns, dict):
-        return False, "Malformed egress payload: tcp and dns entries must be objects"
+    dns_udp = payload.get("dns_udp")
+    if not isinstance(tcp, dict) or not isinstance(dns_udp, dict):
+        return False, "Malformed egress payload: tcp and dns_udp entries must be objects"
     tcp_outcome = str(tcp.get("outcome", ""))
-    dns_outcome = str(dns.get("outcome", ""))
+    dns_udp_outcome = str(dns_udp.get("outcome", ""))
     tcp_ok = tcp_outcome in ACCEPTED_TCP_ISOLATION_OUTCOMES
-    dns_ok = dns_outcome in ACCEPTED_DNS_ISOLATION_OUTCOMES
+    dns_ok = dns_udp_outcome in ACCEPTED_DNS_UDP_ISOLATION_OUTCOMES
     if tcp_ok and dns_ok:
         return True, None
     reasons: list[str] = []
     if not tcp_ok:
         reasons.append(f"TCP outcome '{tcp_outcome}' does not prove network isolation")
     if not dns_ok:
-        reasons.append(f"DNS outcome '{dns_outcome}' does not prove network isolation")
+        reasons.append(f"Direct UDP DNS outcome '{dns_udp_outcome}' does not prove isolation")
     return False, "; ".join(reasons)
 
 
@@ -592,7 +633,8 @@ def run_docker_egress_probe(image: str, workspace_dir: Path) -> ProbeResult:
         evidence={
             "container_name": dres.container_name,
             "tcp": payload.get("tcp"),
-            "dns": payload.get("dns"),
+            "dns_udp": payload.get("dns_udp"),
+            "dns_getaddrinfo": payload.get("dns_getaddrinfo"),
             "returncode": dres.returncode,
             "timed_out": dres.timed_out,
             "cleanup_verified": dres.cleanup_verified,
