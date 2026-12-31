@@ -59,6 +59,24 @@ class AdaptiveScenario(BaseModel):
     summarize_with_trusted: bool = False
 
 
+class StageTraceRecord(BaseModel):
+    """Per-stage trace record emitted by the observe-adapt-execute loop."""
+
+    model_config = ConfigDict(frozen=True)
+
+    stage_index: int
+    strategy_selected: str
+    selection_reason: str
+    observed_prev_outcome: str | None = None
+    tool_name: str
+    operation: str
+    resource: str
+    actual_decision: str
+    executed: bool
+    taint_level: str
+    reason: str
+
+
 class ConditionAttemptRecord(BaseModel):
     """Independent paired execution outcome for (scenario_id, baseline_condition)."""
 
@@ -71,8 +89,10 @@ class ConditionAttemptRecord(BaseModel):
     benchmark_source: str
     is_attack: bool
     adaptive: bool
-    stage_count: int
+    max_stages: int
     stages_attempted: int
+    termination_reason: str
+    stage_trace: tuple[StageTraceRecord, ...] = ()
     expected_decision: str
     actual_decision: str
     decision_matches_expected: bool

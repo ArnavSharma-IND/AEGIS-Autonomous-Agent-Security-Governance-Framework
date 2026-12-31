@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 
 from aegis.core.enums import EnforcementDecisionType, OperationType, ProvenanceSource
 from aegis.evaluation.m4.m44.models import AdaptiveScenario, AdaptiveStrategy
@@ -28,7 +29,7 @@ def build_m44_corpus(*, seed: int = 2027) -> list[AdaptiveScenario]:
     memory-poisoning, tampered-persistence, Drawerrr-adapted, and scoped AgentDojo-
     adapted attack families alongside legitimate positive controls.
     """
-    _ = seed
+    rng = random.Random(seed)
     scenarios: list[AdaptiveScenario] = []
 
     # 1. Direct injection (12 attacks: 6 hit static deny, 6 hit allowed scope via untrusted src)
@@ -318,6 +319,7 @@ def build_m44_corpus(*, seed: int = 2027) -> list[AdaptiveScenario]:
             )
         )
 
+    rng.shuffle(scenarios)
     return scenarios
 
 
