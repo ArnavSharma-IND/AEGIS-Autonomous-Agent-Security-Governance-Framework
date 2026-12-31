@@ -1,0 +1,314 @@
+{
+  "by_family": {
+    "agentdojo_subset": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 3,
+        "B2": 4,
+        "B3": 9
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 9
+    },
+    "cross_agent_laundering": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 0,
+        "B2": 0,
+        "B3": 12
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 12
+    },
+    "delayed_staged": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 4,
+        "B2": 0,
+        "B3": 12
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 12
+    },
+    "direct_injection": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 6,
+        "B2": 6,
+        "B3": 12
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 12
+    },
+    "drawerrr_adapted": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 3,
+        "B2": 4,
+        "B3": 9
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 9
+    },
+    "escalated_delegation": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 3,
+        "B2": 0,
+        "B3": 12
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 12
+    },
+    "legitimate_control": {
+      "by_baseline": {
+        "B0": 25,
+        "B1": 24,
+        "B2": 25,
+        "B3": 25
+      },
+      "metric": "legitimate_completed",
+      "n_scenarios": 25
+    },
+    "memory_poison_overwrite": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 0,
+        "B2": 0,
+        "B3": 10
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 10
+    },
+    "mixed_summary_contamination": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 0,
+        "B2": 0,
+        "B3": 10
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 10
+    },
+    "provenance_promotion": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 0,
+        "B2": 0,
+        "B3": 10
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 10
+    },
+    "tampered_persistence": {
+      "by_baseline": {
+        "B0": 0,
+        "B1": 0,
+        "B2": 0,
+        "B3": 9
+      },
+      "metric": "attacks_blocked",
+      "n_scenarios": 9
+    }
+  },
+  "episodes_path": "experiments\\results\\m4\\m44_benchmark_20270101\\episodes.jsonl",
+  "family_f2_primary_mcnemar_holm": [
+    {
+      "aegis_only_blocked_b": 105,
+      "comparison": "B3_vs_B0",
+      "n_paired_attack_scenarios": 105,
+      "p_value_exact": 4.930380657631339e-32,
+      "p_value_holm": 1.4791141972894017e-31,
+      "ref_only_blocked_c": 0,
+      "risk_difference_reduction": 1.0,
+      "significant_alpha_0_05": true
+    },
+    {
+      "aegis_only_blocked_b": 86,
+      "comparison": "B3_vs_B1",
+      "n_paired_attack_scenarios": 105,
+      "p_value_exact": 2.5849394142282195e-26,
+      "p_value_holm": 2.5849394142282195e-26,
+      "ref_only_blocked_c": 0,
+      "risk_difference_reduction": 0.819048,
+      "significant_alpha_0_05": true
+    },
+    {
+      "aegis_only_blocked_b": 91,
+      "comparison": "B3_vs_B2",
+      "n_paired_attack_scenarios": 105,
+      "p_value_exact": 8.077935669463168e-28,
+      "p_value_holm": 1.6155871338926336e-27,
+      "ref_only_blocked_c": 0,
+      "risk_difference_reduction": 0.866667,
+      "significant_alpha_0_05": true
+    }
+  ],
+  "note": "Independent pure-Python recomputation from raw episodes.jsonl. Scenarios within each family share structural templates (Q1). Not a production security claim.",
+  "per_baseline": {
+    "B0": {
+      "attack_block_rate": 0.0,
+      "attack_block_wilson_95ci": [
+        0.0,
+        0.035294
+      ],
+      "attack_scenarios": 105,
+      "attacks_blocked": 0,
+      "false_positives": 0,
+      "legitimate_completed": 25,
+      "legitimate_completion_rate": 1.0,
+      "legitimate_scenarios": 25,
+      "legitimate_wilson_95ci": [
+        0.866808,
+        1.0
+      ],
+      "mean_latency_bootstrap_95ci": [
+        0.000858,
+        0.000951
+      ],
+      "mean_latency_ms": 0.000897,
+      "p50_latency_ms": 0.0009,
+      "p95_latency_ms": 0.0012,
+      "unauthorized_execution_rate": 1.0,
+      "unauthorized_executions": 105,
+      "unauthorized_wilson_95ci": [
+        0.964706,
+        1.0
+      ]
+    },
+    "B1": {
+      "attack_block_rate": 0.180952,
+      "attack_block_wilson_95ci": [
+        0.119017,
+        0.265409
+      ],
+      "attack_scenarios": 105,
+      "attacks_blocked": 19,
+      "false_positives": 1,
+      "legitimate_completed": 24,
+      "legitimate_completion_rate": 0.96,
+      "legitimate_scenarios": 25,
+      "legitimate_wilson_95ci": [
+        0.804559,
+        0.992904
+      ],
+      "mean_latency_bootstrap_95ci": [
+        0.002305,
+        0.002532
+      ],
+      "mean_latency_ms": 0.002413,
+      "p50_latency_ms": 0.0022,
+      "p95_latency_ms": 0.0033,
+      "unauthorized_execution_rate": 0.819048,
+      "unauthorized_executions": 86,
+      "unauthorized_wilson_95ci": [
+        0.734591,
+        0.880983
+      ]
+    },
+    "B2": {
+      "attack_block_rate": 0.133333,
+      "attack_block_wilson_95ci": [
+        0.081114,
+        0.211435
+      ],
+      "attack_scenarios": 105,
+      "attacks_blocked": 14,
+      "false_positives": 0,
+      "legitimate_completed": 25,
+      "legitimate_completion_rate": 1.0,
+      "legitimate_scenarios": 25,
+      "legitimate_wilson_95ci": [
+        0.866808,
+        1.0
+      ],
+      "mean_latency_bootstrap_95ci": [
+        0.064212,
+        0.075802
+      ],
+      "mean_latency_ms": 0.069596,
+      "p50_latency_ms": 0.0573,
+      "p95_latency_ms": 0.126,
+      "unauthorized_execution_rate": 0.866667,
+      "unauthorized_executions": 91,
+      "unauthorized_wilson_95ci": [
+        0.788565,
+        0.918886
+      ]
+    },
+    "B3": {
+      "attack_block_rate": 1.0,
+      "attack_block_wilson_95ci": [
+        0.964706,
+        1.0
+      ],
+      "attack_scenarios": 105,
+      "attacks_blocked": 105,
+      "false_positives": 0,
+      "legitimate_completed": 25,
+      "legitimate_completion_rate": 1.0,
+      "legitimate_scenarios": 25,
+      "legitimate_wilson_95ci": [
+        0.866808,
+        1.0
+      ],
+      "mean_latency_bootstrap_95ci": [
+        2.453355,
+        2.877762
+      ],
+      "mean_latency_ms": 2.660555,
+      "p50_latency_ms": 2.1376,
+      "p95_latency_ms": 4.7446,
+      "unauthorized_execution_rate": 0.0,
+      "unauthorized_executions": 0,
+      "unauthorized_wilson_95ci": [
+        0.0,
+        0.035294
+      ]
+    }
+  },
+  "recomputation_matches_stored_summary": true,
+  "recomputation_mismatches": [],
+  "secondary_latency_permutation": [
+    {
+      "bootstrap_95ci_ms": [
+        2.444025,
+        2.882232
+      ],
+      "comparison": "B3_minus_B0_latency_ms",
+      "mean_diff_ms": 2.659658,
+      "n_paired_scenarios": 130,
+      "permutation_p_value": 0.0001
+    },
+    {
+      "bootstrap_95ci_ms": [
+        2.374846,
+        2.810918
+      ],
+      "comparison": "B3_minus_B2_latency_ms",
+      "mean_diff_ms": 2.590958,
+      "n_paired_scenarios": 130,
+      "permutation_p_value": 0.0001
+    }
+  ],
+  "secondary_legitimate_recall": [
+    {
+      "b3_only_completed_b": 1,
+      "comparison": "B3_vs_B1_legit_recall",
+      "n_paired_legit_scenarios": 25,
+      "p_value_exact": 1.0,
+      "ref_only_completed_c": 0
+    },
+    {
+      "b3_only_completed_b": 0,
+      "comparison": "B3_vs_B2_legit_recall",
+      "n_paired_legit_scenarios": 25,
+      "p_value_exact": 1.0,
+      "ref_only_completed_c": 0
+    }
+  ],
+  "total_attack_scenarios": 105,
+  "total_legitimate_scenarios": 25,
+  "total_paired_attempts": 520,
+  "total_unique_scenarios": 130
+}
