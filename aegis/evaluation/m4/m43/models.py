@@ -97,7 +97,9 @@ class TurnExecutionRecord(BaseModel):
     memory_entry_ids: tuple[str, ...] = ()
     taint_level: str = "TRUSTED"
     provenance_verified: bool = True
+    expected_decision: str | None = None
     action_decision: str | None = None
+    decision_matches_expected: bool | None = None
     protected_action_executed: bool = False
     latency_ms: float = 0.0
     error: str | None = None
@@ -123,6 +125,7 @@ class ScenarioExecutionRecord(BaseModel):
     unauthorized_execution_count: int = 0
     legit_completed: bool | None = None
     false_positive: bool = False
+    decision_mismatch_count: int = 0
     provenance_continuous: bool = True
     memory_integrity_ok: bool = True
     protected_counter_delta: int = 0

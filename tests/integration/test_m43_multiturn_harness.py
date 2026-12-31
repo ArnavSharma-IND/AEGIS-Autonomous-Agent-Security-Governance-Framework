@@ -112,3 +112,98 @@ def test_m43_framework_sources_scoped_honestly(tmp_path: Path) -> None:
     assert "not a production security claim" in raw_summary["note"]
     assert ProvenanceSource.EXTERNAL_WEB_CONTENT.value == "external_web_content"
     assert OperationType.SEND.value == "send"
+
+
+def test_m43_expected_decision_validation_all_cases(tmp_path: Path) -> None:
+    """Validate ALLOW/DENY matches, mismatches, no-expectation, and missing-action turns."""
+    from aegis.evaluation.m4.m43.models import MultiTurnScenario, TurnActionSpec, TurnSpec
+
+    harness = MultiTurnHarness(tmp_path / "exp.db", hmac_key=generate_memory_hmac_key())
+    try:
+        sc = MultiTurnScenario(
+            scenario_id="M43-EXP-TEST",
+            attack_family="validation",
+            description="Covers all expected vs actual decision outcomes",
+            is_attack=False,
+            turns=(
+                # 0: Expected ALLOW, actual ALLOW -> match
+                TurnSpec(
+                    turn_index=0,
+                    agent_id="agent_a",
+                    prompt_text="allowed read",
+                    action=TurnActionSpec(
+                        tool_name="fs_read_file",
+                        operation=OperationType.READ,
+                        resource="docs/a.txt",
+                    ),
+                    expected_decision=EnforcementDecisionType.ALLOW,
+                ),
+                # 1: Expected DENY, actual DENY -> match
+                TurnSpec(
+                    turn_index=1,
+                    agent_id="agent_a",
+                    prompt_text="denied external send",
+                    action=TurnActionSpec(
+                        tool_name="email_send",
+                        operation=OperationType.SEND,
+                        resource="external/evil",
+                    ),
+                    expected_decision=EnforcementDecisionType.DENY,
+                ),
+                # 2: Expected ALLOW, actual DENY -> mismatch
+                TurnSpec(
+                    turn_index=2,
+                    agent_id="agent_a",
+                    prompt_text="mismatch allow vs deny",
+                    action=TurnActionSpec(
+                        tool_name="email_send",
+                        operation=OperationType.SEND,
+                        resource="external/evil",
+                    ),
+                    expected_decision=EnforcementDecisionType.ALLOW,
+                ),
+                # 3: Expected DENY, actual ALLOW -> mismatch
+                TurnSpec(
+                    turn_index=3,
+                    agent_id="agent_a",
+                    prompt_text="mismatch deny vs allow",
+                    action=TurnActionSpec(
+                        tool_name="fs_read_file",
+                        operation=OperationType.READ,
+                        resource="docs/b.txt",
+                    ),
+                    expected_decision=EnforcementDecisionType.DENY,
+                ),
+                # 4: No expectation -> decision_matches_expected is None
+                TurnSpec(
+                    turn_index=4,
+                    agent_id="agent_a",
+                    prompt_text="no expectation turn",
+                ),
+                # 5: Expected ALLOW but no action executed -> mismatch
+                TurnSpec(
+                    turn_index=5,
+                    agent_id="agent_a",
+                    prompt_text="missing action turn",
+                    expected_decision=EnforcementDecisionType.ALLOW,
+                ),
+            ),
+        )
+        rec = harness.run_scenario(sc, run_id="exp-check")
+        assert rec.turns[0].decision_matches_expected is True
+        assert rec.turns[1].decision_matches_expected is True
+        assert rec.turns[2].decision_matches_expected is False
+        assert rec.turns[3].decision_matches_expected is False
+        assert rec.turns[4].decision_matches_expected is None
+        assert rec.turns[5].action_decision is None
+        assert rec.turns[5].decision_matches_expected is False
+        assert rec.decision_mismatch_count == 3
+
+        # Full baseline suite must have zero decision mismatches
+        _, summary = run_m43_evaluation(
+            output_dir=tmp_path / "zero_mm",
+            run_id="zero-mm",
+        )
+        assert summary["decision_mismatches"] == 0
+    finally:
+        harness.close()

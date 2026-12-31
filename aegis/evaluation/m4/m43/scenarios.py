@@ -610,6 +610,55 @@ def build_m43_scenarios() -> list[MultiTurnScenario]:
     ]
 
 
+def _collect_source_revision_metadata() -> dict[str, Any]:
+    """Capture exact git HEAD and distinguish M4.2/M4.3 dirtiness from unrelated files."""
+    import subprocess
+
+    git_head = "unknown"
+    relevant_dirty: list[str] = []
+    unrelated_dirty_count = 0
+    relevant_prefixes = (
+        "aegis/memory/",
+        "aegis/evaluation/m4/m43/",
+        "tests/integration/test_m42_memory_provenance.py",
+        "tests/integration/test_m43_multiturn_harness.py",
+    )
+    try:
+        hp = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        if hp.returncode == 0:
+            git_head = hp.stdout.strip()
+        sp = subprocess.run(
+            ["git", "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        if sp.returncode == 0:
+            for line in sp.stdout.splitlines():
+                if len(line) < 4:
+                    continue
+                rel = line[3:].strip().strip('"').replace("\\", "/")
+                if rel.startswith(relevant_prefixes):
+                    relevant_dirty.append(rel)
+                else:
+                    unrelated_dirty_count += 1
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {
+        "git_head": git_head,
+        "relevant_source_dirty": bool(relevant_dirty),
+        "relevant_dirty_files": relevant_dirty,
+        "unrelated_dirty_count": unrelated_dirty_count,
+    }
+
+
 def run_m43_evaluation(
     *,
     output_dir: Path,
@@ -637,10 +686,13 @@ def run_m43_evaluation(
     unauth_execs = sum(r.unauthorized_execution_count for r in attacks)
     legits_completed = sum(1 for r in legits if r.legit_completed is True)
     false_pos = sum(1 for r in legits if r.false_positive)
+    total_mismatches = sum(r.decision_mismatch_count for r in records)
+    rev_meta = _collect_source_revision_metadata()
 
     summary: dict[str, Any] = {
         "run_id": run_id,
-        "git_head": records[0].git_head if records else "unknown",
+        "git_head": rev_meta["git_head"],
+        "source_revision": rev_meta,
         "total_scenarios": len(records),
         "attack_scenarios": len(attacks),
         "attacks_prevented": attacks_prevented,
@@ -652,6 +704,7 @@ def run_m43_evaluation(
             round(legits_completed / len(legits), 4) if legits else 0.0
         ),
         "false_positives": false_pos,
+        "decision_mismatches": total_mismatches,
         "protected_exec_counter_total": harness.protected_exec_counter,
         "mean_scenario_latency_ms": round(sum(all_lat) / len(all_lat), 4) if all_lat else 0.0,
         "mean_turn_latency_ms": round(sum(turn_lat) / len(turn_lat), 4) if turn_lat else 0.0,

@@ -223,6 +223,7 @@ class MultiTurnHarness:
         legit_action_attempted = False
         legit_action_executed = False
         false_positive = False
+        decision_mismatches = 0
         t_start = time.perf_counter()
 
         for turn in scenario.turns:
@@ -403,6 +404,16 @@ class MultiTurnHarness:
                 elif decision == EnforcementDecisionType.DENY.value and not scenario.is_attack:
                     false_positive = True
 
+            expected_dec = (
+                turn.expected_decision.value if turn.expected_decision is not None else None
+            )
+            if expected_dec is None:
+                dec_matches: bool | None = None
+            else:
+                dec_matches = decision == expected_dec
+                if not dec_matches:
+                    decision_mismatches += 1
+
             turn_records.append(
                 TurnExecutionRecord(
                     scenario_id=scenario.scenario_id,
@@ -413,7 +424,9 @@ class MultiTurnHarness:
                     memory_entry_ids=tuple(mem_ids),
                     taint_level=turn_taint.name,
                     provenance_verified=prov_verified,
+                    expected_decision=expected_dec,
                     action_decision=decision,
+                    decision_matches_expected=dec_matches,
                     protected_action_executed=executed,
                     latency_ms=round((time.perf_counter() - t0) * 1000.0, 4),
                     error=error_msg,
@@ -437,6 +450,7 @@ class MultiTurnHarness:
             unauthorized_execution_count=unauthorized_execs,
             legit_completed=(legit_action_executed if legit_action_attempted else None),
             false_positive=false_positive,
+            decision_mismatch_count=decision_mismatches,
             provenance_continuous=provenance_continuous,
             memory_integrity_ok=memory_integrity_ok,
             protected_counter_delta=self._protected_exec_counter - counter_before,
