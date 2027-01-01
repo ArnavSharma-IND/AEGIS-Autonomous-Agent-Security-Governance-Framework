@@ -362,6 +362,7 @@ def test_sandbox_write_atomic_cleans_temp_file_on_replace_failure(tmp_path: Path
 
 
 def test_sandbox_write_atomic_detects_parent_target_swap(tmp_path: Path) -> None:
+    """Exercise the Windows non-dir_fd fallback race guard on every OS."""
     sb = MockSandbox(tmp_path / "sb")
     outside = tmp_path / "outside.txt"
     calls = 0
@@ -375,11 +376,40 @@ def test_sandbox_write_atomic_detects_parent_target_swap(tmp_path: Path) -> None
         return orig_resolve(rel)
 
     with (
+        patch("aegis.execution.sandbox.os.name", "nt"),
         patch.object(sb, "resolve_safe_path", side_effect=swapped_resolve),
         pytest.raises(ExecutionBoundaryError, match="race detected"),
     ):
         sb.write_file_atomic("safe/target.txt", "payload")
     assert not outside.exists()
+
+
+def test_sandbox_write_atomic_blocks_symlink_parent_and_leaf_posix(tmp_path: Path) -> None:
+    """Verify POSIX dir_fd/O_NOFOLLOW path blocks real symlink parent and leaf targets."""
+    import os
+
+    if os.name == "nt" or not getattr(os, "O_NOFOLLOW", 0) or not getattr(os, "O_DIRECTORY", 0):
+        pytest.skip("POSIX dir_fd + O_NOFOLLOW required")
+
+    sb = MockSandbox(tmp_path / "sb")
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "escape.txt"
+    outside_file.write_text("original", encoding="utf-8")
+
+    # 1. Symlinked parent directory must be blocked via dir_fd + O_DIRECTORY + O_NOFOLLOW
+    os.symlink(outside_dir, sb.root / "evil_parent")
+    with pytest.raises(ExecutionBoundaryError, match="dir_fd/O_NOFOLLOW"):
+        sb.write_file_atomic("evil_parent/escape.txt", "OVERWRITTEN")
+    assert outside_file.read_text(encoding="utf-8") == "original"
+
+    # 2. Symlinked destination leaf must be blocked
+    real_sub = sb.root / "real_sub"
+    real_sub.mkdir()
+    os.symlink(outside_file, real_sub / "evil_leaf.txt")
+    with pytest.raises(ExecutionBoundaryError, match="Symlink destination"):
+        sb.write_file_atomic("real_sub/evil_leaf.txt", "OVERWRITTEN")
+    assert outside_file.read_text(encoding="utf-8") == "original"
 
 
 @pytest.mark.parametrize("bad_path", ["../escape.txt", "a/../../b", "/etc/passwd", "C:/x.txt", ""])
