@@ -265,7 +265,7 @@ class SubprocessWorkerLauncher:
             r_fd, w_fd = os.pipe()
             os.set_inheritable(r_fd, True)
 
-            if os.name == "nt":
+            if sys.platform == "win32":
                 import msvcrt
 
                 handle_val = msvcrt.get_osfhandle(r_fd)

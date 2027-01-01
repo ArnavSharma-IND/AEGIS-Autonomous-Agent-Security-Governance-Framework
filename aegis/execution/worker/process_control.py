@@ -16,6 +16,7 @@ from __future__ import annotations
 import ctypes
 import os
 import signal
+import sys
 import time
 from collections.abc import Callable
 from typing import Any
@@ -79,8 +80,17 @@ class _THREADENTRY32(ctypes.Structure):
     ]
 
 
+def _win_last_error() -> int:
+    """Return Win32 thread-local last error (cross-platform mypy safe)."""
+    if sys.platform != "win32":
+        raise ExecutionBoundaryError("_win_last_error is only supported on Windows")
+    return int(ctypes.get_last_error())
+
+
 def _configure_kernel32() -> Any:
     """Bind explicit ctypes argtypes/restype for all Win32 Job Object and thread APIs."""
+    if sys.platform != "win32":
+        raise ExecutionBoundaryError("_configure_kernel32 is only supported on Windows")
     kernel32: Any = ctypes.WinDLL("kernel32", use_last_error=True)
 
     kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
@@ -131,7 +141,7 @@ def resume_suspended_process(pid: int) -> None:
     kernel32 = _configure_kernel32()
     snap = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
     if not snap or snap == _INVALID_HANDLE_VALUE:
-        err = ctypes.get_last_error()
+        err = _win_last_error()
         raise ExecutionBoundaryError(
             f"CreateToolhelp32Snapshot failed with WinError {err} (fail-closed)"
         )
@@ -144,14 +154,14 @@ def resume_suspended_process(pid: int) -> None:
             if entry.th32OwnerProcessID == int(pid):
                 th = kernel32.OpenThread(_THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID)
                 if not th:
-                    err = ctypes.get_last_error()
+                    err = _win_last_error()
                     raise ExecutionBoundaryError(
                         f"OpenThread({entry.th32ThreadID}) failed with WinError {err}"
                     )
                 try:
                     prev = kernel32.ResumeThread(ctypes.c_void_p(th))
                     if prev == 0xFFFFFFFF:
-                        err = ctypes.get_last_error()
+                        err = _win_last_error()
                         raise ExecutionBoundaryError(
                             f"ResumeThread({entry.th32ThreadID}) failed with WinError {err}"
                         )
@@ -176,7 +186,7 @@ class WindowsJobObject:
         self._kernel32 = _configure_kernel32()
         handle = self._kernel32.CreateJobObjectW(None, None)
         if not handle:
-            err = ctypes.get_last_error()
+            err = _win_last_error()
             raise ExecutionBoundaryError(
                 f"CreateJobObjectW failed with WinError {err} (fail-closed)"
             )
@@ -191,7 +201,7 @@ class WindowsJobObject:
             ctypes.sizeof(info),
         )
         if not ok:
-            err = ctypes.get_last_error()
+            err = _win_last_error()
             self.close()
             raise ExecutionBoundaryError(
                 f"SetInformationJobObject failed with WinError {err} (fail-closed)"
@@ -210,7 +220,7 @@ class WindowsJobObject:
             ctypes.c_void_p(int(proc_handle)),
         )
         if not ok:
-            err = ctypes.get_last_error()
+            err = _win_last_error()
             raise ExecutionBoundaryError(
                 f"AssignProcessToJobObject failed with WinError {err} (fail-closed)"
             )
@@ -225,7 +235,7 @@ class WindowsJobObject:
             int(pid),
         )
         if not proc_handle:
-            err = ctypes.get_last_error()
+            err = _win_last_error()
             raise ExecutionBoundaryError(
                 f"OpenProcess({pid}) failed with WinError {err} (fail-closed)"
             )

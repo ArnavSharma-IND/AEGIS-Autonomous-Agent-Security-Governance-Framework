@@ -37,7 +37,7 @@ jobs:
       - name: Install project and test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pytest mypy ruff
+          python -m pip install -e ".[langgraph,crewai,autogen,control-center]" pytest mypy ruff
 
       - name: Capture runner, kernel, Python, Docker, and package metadata
         run: |

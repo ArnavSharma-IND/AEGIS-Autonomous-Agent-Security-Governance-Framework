@@ -288,7 +288,7 @@ def _read_secret_from_pipe(args: argparse.Namespace) -> bytes:
             raise WorkerAuthorizationError("Truncated stdin secret frame payload")
         return secret
     if args.secret_handle is not None:
-        if os.name != "nt":
+        if sys.platform != "win32":
             raise WorkerAuthorizationError("--secret-handle is only supported on Windows")
         import msvcrt
 
