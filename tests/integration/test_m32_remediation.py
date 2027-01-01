@@ -362,7 +362,10 @@ def test_sandbox_write_atomic_cleans_temp_file_on_replace_failure(tmp_path: Path
 
 
 def test_sandbox_write_atomic_detects_parent_target_swap(tmp_path: Path) -> None:
-    """Exercise the Windows non-dir_fd fallback race guard on every OS."""
+    """Exercise the Windows non-dir_fd fallback race guard without mutating global os.name."""
+    import os
+    from types import SimpleNamespace
+
     sb = MockSandbox(tmp_path / "sb")
     outside = tmp_path / "outside.txt"
     calls = 0
@@ -375,11 +378,19 @@ def test_sandbox_write_atomic_detects_parent_target_swap(tmp_path: Path) -> None
             return outside
         return orig_resolve(rel)
 
+    # Module-local proxy so pathlib/tempfile continue seeing the real host os.name
+    sandbox_os_proxy = SimpleNamespace(
+        **{k: getattr(os, k) for k in dir(os) if not k.startswith("__")}
+    )
+    sandbox_os_proxy.name = "nt"
+
+    real_os_name = os.name
     with (
-        patch("aegis.execution.sandbox.os.name", "nt"),
+        patch("aegis.execution.sandbox.os", sandbox_os_proxy),
         patch.object(sb, "resolve_safe_path", side_effect=swapped_resolve),
         pytest.raises(ExecutionBoundaryError, match="race detected"),
     ):
+        assert os.name == real_os_name
         sb.write_file_atomic("safe/target.txt", "payload")
     assert not outside.exists()
 
