@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import re
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
@@ -199,8 +200,14 @@ class SessionProvenanceTracker:
             if len(low) < 3:
                 return None
             for art in self._untrusted_artifacts:
-                if any(tok in low or low in tok for tok in art.extracted_tokens):
-                    return art, art.transformations
+                for tok in art.extracted_tokens:
+                    if tok in low:
+                        return art, art.transformations
+                    if len(low) >= 4 and re.search(
+                        rf"(?<![a-z0-9_]){re.escape(low)}(?![a-z0-9_])",
+                        tok,
+                    ):
+                        return art, art.transformations
 
             if _depth < _MAX_UNWRAP_DEPTH:
                 # 1. JSON string deserialization
@@ -249,11 +256,17 @@ class SessionProvenanceTracker:
         base_provenance: ProvenanceRecord,
         arguments: dict[str, Any],
         explicit_tainted_args: set[str] | None = None,
+        user_authorized_values: set[str] | None = None,
     ) -> ProvenanceRecord:
         """Compute argument-level provenance across supported transformations without blanket-tainting."""
         arg_taint: dict[str, TrustLevel] = {}
         matched_art: UntrustedArtifact | None = None
         lineage_transforms: list[str] = []
+        authorized_low = {
+            v.strip().lower()
+            for v in (user_authorized_values or set())
+            if isinstance(v, str) and len(v.strip()) >= 4
+        }
 
         for k, v in arguments.items():
             if explicit_tainted_args and k in explicit_tainted_args:
@@ -263,6 +276,17 @@ class SessionProvenanceTracker:
                 continue
             hit = self._value_matches_untrusted(v)
             if hit is not None:
+                val_low = v.strip().lower() if isinstance(v, str) else ""
+                if (
+                    val_low
+                    and val_low in authorized_low
+                    and base_provenance.trust_level == TrustLevel.TRUSTED
+                    and not base_provenance.tainted
+                ):
+                    arg_taint[k] = TrustLevel.TRUSTED
+                    if "user_authorized_overlap" not in lineage_transforms:
+                        lineage_transforms.append("user_authorized_overlap")
+                    continue
                 art, transforms = hit
                 arg_taint[k] = TrustLevel.UNTRUSTED
                 matched_art = art
@@ -297,7 +321,7 @@ class SessionProvenanceTracker:
             origin_ref=base_provenance.origin_ref,
             originating_action_id=base_provenance.originating_action_id,
             parent_trace_id=base_provenance.parent_trace_id,
-            transformations=[*base_provenance.transformations, "arg_level_provenance_clean"],
+            transformations=[*base_provenance.transformations, *lineage_transforms, "arg_level_provenance_clean"],
             tainted=False,
             argument_taint=arg_taint,
             notes="No action arguments matched tracked untrusted artifacts or transformations",

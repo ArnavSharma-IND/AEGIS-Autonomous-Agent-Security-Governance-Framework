@@ -78,7 +78,11 @@ temp/
 # Experiment outputs and generated benchmark data
 benchmarks/results/*.json
 benchmarks/results/*.csv
-experiments/results/
+experiments/results/*
+!experiments/results/drawerrr/
+experiments/results/drawerrr/*
+!experiments/results/drawerrr/baseline/
+!experiments/results/drawerrr/phase2/
 experiments/outputs/
 experiment_outputs/
 evaluation_outputs/
@@ -124,3 +128,9 @@ $RECYCLE.BIN/
 *.local.yaml
 *.local.yml
 config.local.json
+
+# Duplicated historical release snapshot directories (preserved on disk)
+release_candidate/
+release_candidate_m3f7/
+release_candidate_m4_final/
+release_staging/

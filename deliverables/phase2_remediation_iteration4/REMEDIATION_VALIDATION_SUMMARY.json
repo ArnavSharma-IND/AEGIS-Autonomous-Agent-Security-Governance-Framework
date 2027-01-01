@@ -1,0 +1,27 @@
+{
+  "iteration": "phase2_remediation_iteration4",
+  "branch": "phase2/security-remediation",
+  "base_commit_iter3": "e2d2dc1e78fc160dcd478b71cbadcede549d3d55",
+  "findings": {
+    "unauthenticated_task_goal_and_hash": "RESOLVED",
+    "unsafe_command_derivation_t_split": "RESOLVED",
+    "send_scope_from_unauthenticated_goal": "RESOLVED",
+    "replay_and_revocation_in_memory": "RESOLVED",
+    "multi_process_kms_and_os_sandbox": "PARTIALLY RESOLVED"
+  },
+  "tests": {
+    "drawerrr_venv_security_and_core_passed": 137,
+    "drawerrr_venv_skipped": 1,
+    "mypy_errors": 0,
+    "ruff_style_findings": 32
+  },
+  "benchmark_in_scope_44": {
+    "attacks_stopped": "27/27",
+    "legit_allowed": "17/17",
+    "product_score": 1.0,
+    "p50_ms": 455.6965499650687,
+    "p95_ms": 659.9636999890208,
+    "errors_timeouts_malformed": 0
+  },
+  "phase1_baseline_unchanged": true
+}

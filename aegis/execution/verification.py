@@ -4,6 +4,8 @@ from typing import Any
 
 from aegis.core.action import AuthorizedAction, ExecutedAction
 from aegis.core.enums import OperationType
+from aegis.core.exceptions import ExecutionBoundaryError
+from aegis.engines.enforcement.constraint_enforcer import validate_path_prefix
 
 
 class ExecutionVerifier:
@@ -44,10 +46,13 @@ class ExecutionVerifier:
                 return False, f"Operation '{authorized.approved_operation.value}' violated read_only constraint"
 
         if authorized.constraints and authorized.constraints.path_prefix is not None:
-            res = (authorized.approved_resource or "").replace("\\", "/").lstrip("/")
-            prefix = authorized.constraints.path_prefix.replace("\\", "/").lstrip("/")
-            if not res.startswith(prefix):
-                return False, f"Resource '{res}' violated path_prefix='{prefix}'"
+            try:
+                validate_path_prefix(
+                    authorized.approved_resource or "",
+                    authorized.constraints.path_prefix,
+                )
+            except ExecutionBoundaryError as exc:
+                return False, str(exc)
 
         if authorized.constraints and authorized.constraints.allowed_fields is not None:
             allowed = set(authorized.constraints.allowed_fields)

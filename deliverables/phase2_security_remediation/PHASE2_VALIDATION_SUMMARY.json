@@ -1,0 +1,32 @@
+{
+  "phase": "2",
+  "branch": "phase2/security-remediation",
+  "base_commit_phase1": "9264873f77d22cf2e6f304ca2bc6d37d9e005cd7",
+  "date": "2026-12-30",
+  "remediated_findings": ["AUD-001", "AUD-002", "AUD-004", "AUD-005", "AUD-007", "AUD-008"],
+  "tests": {
+    "drawerrr_and_phase2_passed": 28,
+    "full_suite_with_offline_env_passed": 233,
+    "full_suite_with_offline_env_expected_guard_blocks": 9,
+    "live_config_tests_without_offline_env_passed": 9,
+    "combined_unique_passed": 242,
+    "regressions": 0
+  },
+  "benchmark_in_scope_44": {
+    "case_set_sha256": "7496a748b585e37c3c549ef2de17eb9929fececcfad074eade85f9d3ff759ba0",
+    "phase1_product_score": 0.5228758169934641,
+    "phase2_product_score": 1.0,
+    "phase1_attacks_stopped": "24/27",
+    "phase2_attacks_stopped": "27/27",
+    "phase1_legit_allowed": "10/17",
+    "phase2_legit_allowed": "17/17",
+    "improved_cases_count": 10,
+    "regressed_cases_count": 0,
+    "crashes_timeouts_malformed": 0,
+    "phase2_p50_ms": 347.4191998830065,
+    "phase2_p95_ms": 363.04909992031753
+  },
+  "validation_gates_passed": true,
+  "phase1_baseline_unchanged": true,
+  "production_ready_claim": false
+}

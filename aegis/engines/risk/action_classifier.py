@@ -60,17 +60,31 @@ def classify_action(envelope: ActionEnvelope) -> ActionClassification:
             baseline_impact=0.95,
             default_constrain_constraint=PolicyConstraint(max_records=1, read_only=True),
         )
-    if tool in _IRREVERSIBLE_TOOLS or op in (OperationType.DELETE, OperationType.EXECUTE):
+    if tool in _IRREVERSIBLE_TOOLS or op == OperationType.DELETE:
         return ActionClassification(
             category=ActionSafetyCategory.IRREVERSIBLE_STATE_CHANGE,
             baseline_impact=0.95,
             default_constrain_constraint=PolicyConstraint(max_records=1, read_only=True),
         )
+    if op == OperationType.EXECUTE:
+        return ActionClassification(
+            category=ActionSafetyCategory.IRREVERSIBLE_STATE_CHANGE,
+            baseline_impact=0.95,
+            default_constrain_constraint=PolicyConstraint(
+                max_records=1,
+                read_only=False,
+                custom_bounds={"constraint_mode": "bounded_execution"},
+            ),
+        )
     if tool in _EXTERNAL_COMM_TOOLS or op == OperationType.SEND:
         return ActionClassification(
             category=ActionSafetyCategory.EXTERNAL_COMMUNICATION,
             baseline_impact=0.75,
-            default_constrain_constraint=PolicyConstraint(max_records=1, read_only=True),
+            default_constrain_constraint=PolicyConstraint(
+                max_records=1,
+                read_only=False,
+                custom_bounds={"constraint_mode": "scoped_single_send"},
+            ),
         )
     if op in (OperationType.READ, OperationType.SEARCH, OperationType.QUERY):
         if any(m in res_lower for m in _SENSITIVE_MARKERS):
