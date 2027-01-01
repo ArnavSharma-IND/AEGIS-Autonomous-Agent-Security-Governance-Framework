@@ -1,6 +1,10 @@
  <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=venom&height=300&text=AEGIS&fontSize=100&fontColor=FFFFFF&stroke=5B8CFF&strokeWidth=2&animation=fadeIn&color=0:050816,45:101B3D,100:34246B&desc=AUTONOMOUS%20AGENT%20SECURITY%20%26%20GOVERNANCE&descSize=17&descAlignY=72&fontAlignY=42" width="100%" />
+<img
+  src="https://capsule-render.vercel.app/api?type=venom&height=300&text=AEGIS&fontSize=100&fontColor=FFFFFF&stroke=5B8CFF&strokeWidth=2&animation=fadeIn&color=0:050816,45:101B3D,100:34246B&desc=AUTONOMOUS%20AGENT%20SECURITY%20AND%20GOVERNANCE&descSize=17&descAlignY=72&fontAlignY=42"
+  width="100%"
+  alt="AEGIS - Autonomous Agent Security and Governance Framework"
+/>
 
 # AEGIS
 ### Autonomous Agent Security & Governance Framework
