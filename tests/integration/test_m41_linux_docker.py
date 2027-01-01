@@ -417,3 +417,18 @@ def test_docker_egress_classification_distinguishes_all_outcomes(tmp_path: Path)
             assert res.error is not None
 
 
+def test_dockerfile_installs_aegis_package_for_non_app_workdir() -> None:
+    """Ensure Dockerfile installs aegis into site-packages (not only /app WORKDIR)."""
+    dockerfile = Path("Dockerfile").read_text(encoding="utf-8")
+    assert "README.md" in dockerfile
+    assert "COPY aegis/ ./aegis/" in dockerfile
+    assert "pip install --no-cache-dir --no-deps ." in dockerfile
+    assert "USER aegis" in dockerfile
+    assert dockerfile.index("COPY aegis/ ./aegis/") < dockerfile.index(
+        "pip install --no-cache-dir --no-deps ."
+    )
+    assert dockerfile.index("pip install --no-cache-dir --no-deps .") < dockerfile.index(
+        "USER aegis"
+    )
+
+
