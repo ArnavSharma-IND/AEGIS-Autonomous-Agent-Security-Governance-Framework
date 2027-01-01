@@ -10,6 +10,7 @@ on:
       - "aegis/execution/**"
       - "aegis/evaluation/m4/m41/**"
       - "tests/integration/test_m41_linux_docker.py"
+      - 'tests/integration/test_m32_*.py'
       - "Dockerfile"
   pull_request:
     branches:
