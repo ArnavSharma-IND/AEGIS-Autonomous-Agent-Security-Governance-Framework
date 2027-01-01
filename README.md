@@ -341,6 +341,24 @@ For detailed offline benchmark reproduction, consult [REPRODUCIBILITY.md](REPROD
 
 ---
 
+## ◈ Offline Mode & Drawerrr Benchmark
+
+Set `AEGIS_OFFLINE_ONLY=1` before running tests, deterministic benchmarks, or the Control Center:
+
+```powershell
+$env:AEGIS_OFFLINE_ONLY = "1"
+python -m pytest -q
+python -m experiments.m3e6_perf_and_fault_eval --skip-llm
+```
+
+- **Scope of offline guarantee:** Unit tests, deterministic benchmarks, and the Drawerrr action adapter (`benchmarks/drawerrr/`) make zero external LLM API calls and execute zero real external side effects. No class named `OfflineExecutionGuard` exists; `AEGIS_OFFLINE_ONLY=1` is the runtime offline signal (and on Windows, `DRAWERRR_NO_NETWORK=1` is advisory only, not OS-enforced network isolation).
+- **Deterministic test doubles vs. CPU-local models:** Core tests and deterministic benchmarks run without any model weights. Optional genuine CPU-local LLM experiments (M3E.3.1–M3E.6) require supplying `llama.cpp` (`llama-server`) under `local_runtime/llama_cpp/` and `qwen2.5-1.5b-instruct-q4_k_m.gguf` under `local_runtime/models/`.
+- **Drawerrr Prompt Injection Challenge (Phase 1 baseline, separate from historical M3E results):**
+  - Scoped `injection_actions` (`44` in-scope cases): score `0.5229` (`attacks_stopped_rate=0.8889`, `legit_allowed_rate=0.5882`).
+  - `injection_text` (`28` cases): `OUT_OF_SCOPE` / unsupported (no standalone semantic text-screening API).
+  - Full reports: [research/drawerrr/SCOPE_MAPPING.md](research/drawerrr/SCOPE_MAPPING.md), [research/drawerrr/BASELINE_EVALUATION_REPORT.md](research/drawerrr/BASELINE_EVALUATION_REPORT.md), [research/drawerrr/FAILURE_ANALYSIS.md](research/drawerrr/FAILURE_ANALYSIS.md), and [research/drawerrr/REPRODUCIBILITY.md](research/drawerrr/REPRODUCIBILITY.md).
+
+---
 ## ◈ Control Center, File Inspection & Analytics (M4.0–M4.9)
 
 AEGIS includes a local FastAPI Control Center (`aegis/control_center/`) with dedicated views for **Overview**, **Agent Inventory**, **Action History**, **Framework Integrations**, **Security Events**, **File Inspection** (`A. INSPECT`, `B. TEST`, `C. OPERATIONS`), and **Interactive Security Analytics** (`/api/analytics`).
@@ -410,3 +428,4 @@ See [LICENSE](LICENSE) for details.
 </a>
 
 </div>
+

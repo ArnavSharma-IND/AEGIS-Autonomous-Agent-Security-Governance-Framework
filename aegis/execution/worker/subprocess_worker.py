@@ -274,8 +274,21 @@ def _dispatch_in_worker(req: WorkerExecutionRequest) -> Any:
 
 
 def _read_secret_from_pipe(args: argparse.Namespace) -> bytes:
+    if args.secret_stdin_frame:
+        header = sys.stdin.buffer.read(4)
+        if len(header) != 4:
+            raise WorkerAuthorizationError("Missing or truncated stdin secret frame header")
+        secret_len = int.from_bytes(header, byteorder="big", signed=False)
+        if not (16 <= secret_len <= 64):
+            raise WorkerAuthorizationError(
+                f"Invalid stdin secret frame length {secret_len} (expected 16..64)"
+            )
+        secret = sys.stdin.buffer.read(secret_len)
+        if len(secret) != secret_len:
+            raise WorkerAuthorizationError("Truncated stdin secret frame payload")
+        return secret
     if args.secret_handle is not None:
-        if os.name != "nt":
+        if sys.platform != "win32":
             raise WorkerAuthorizationError("--secret-handle is only supported on Windows")
         import msvcrt
 
@@ -301,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--launch-id", default=None)
     parser.add_argument("--secret-handle", type=int, default=None)
     parser.add_argument("--secret-fd", type=int, default=None)
+    parser.add_argument("--secret-stdin-frame", action="store_true")
     parsed, _ = parser.parse_known_args(argv)
 
     try:
@@ -321,7 +335,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(resp.model_dump_json())
         return 1
 
-    raw_in = sys.stdin.read()
+    raw_in = (
+        sys.stdin.buffer.read().decode("utf-8")
+        if parsed.secret_stdin_frame
+        else sys.stdin.read()
+    )
     try:
         req = WorkerExecutionRequest.model_validate_json(raw_in)
     except Exception as exc:

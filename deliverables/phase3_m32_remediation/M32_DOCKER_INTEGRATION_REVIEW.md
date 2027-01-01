@@ -1,0 +1,7 @@
+# M3.2 Docker Integration, Output Bounding & Cleanup Review
+
+- **Files:** `aegis/execution/docker_sandbox.py`, `aegis/execution/worker/worker_config.py`, `aegis/execution/worker/worker_launcher.py`
+- **Backend integration:** `WorkerConfig` now defines `execution_backend: Literal["subprocess", "docker"] = "subprocess"` and `docker_image: str | None = None`. When `execution_backend == "docker"`, `SubprocessWorkerLauncher._run_in_docker()` routes the exact signed `WorkerExecutionRequest` over stdin (`-i`) into `DockerSandboxRunner`, preserves `execution_id`/`authorization_id` correlation, enforces `timeout_seconds`, and fails closed if `docker_image` or the Docker daemon is unavailable. No insecure host fallback exists.
+- **Real bounded output:** `_BoundedStreamReader` reads stdout and stderr in `8192`-byte chunks on daemon threads, stores at most `max_output_bytes` in RAM, sets `stdout_truncated`/`stderr_truncated`, and continues draining pipes to avoid deadlocks.
+- **Verified cleanup:** `_cleanup_container()` executes `docker rm -f <cname>` and returns `(cleanup_verified, cleanup_error)`. "No such container" (already removed by `--rm`) counts as verified; any other error returns `cleanup_verified=False`, logs a warning, and causes `_run_in_docker()` to raise `WorkerCrashError`.
+- **Validation:** All unit/stand-in subprocess tests PASSED (oversized stdout/stderr hard cap at 512 bytes, timeout kill, cleanup failure reporting, fail-closed routing). Live container execution remains **SKIPPED — Docker daemon unavailable**.

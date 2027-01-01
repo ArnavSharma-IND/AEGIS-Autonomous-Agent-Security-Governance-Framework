@@ -1,0 +1,53 @@
+{
+  "environment": {
+    "docker_cli": "C:\\Users\\Arnav Sharma\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\docker.EXE",
+    "docker_daemon_available": false,
+    "docker_daemon_error": "WARNING: Error loading config file: open C:\\Users\\Arnav Sharma\\.docker\\config.json: Access is denied.\nfailed to connect to the docker API at npipe:////./pipe/docker_engine; check if the path is correct and if the daemon is running: open //./pipe/docker_engine: The system cannot find the file specified.",
+    "docker_version": null,
+    "git_head": "3afe2d10fe37dcda713eb1cc7fe0e57d9ede421c",
+    "kernel_release": "11",
+    "machine": "AMD64",
+    "os_name": "nt",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python_version": "3.13.3 (tags/v3.13.3:6280bb5, Apr  8 2025, 14:47:33) [MSC v.1943 64 bit (AMD64)]",
+    "timestamp_utc": "2026-12-31T17:48:03.840460+00:00"
+  },
+  "probes": [
+    {
+      "error": null,
+      "evidence": {
+        "reason": "POSIX process groups require Linux/macOS"
+      },
+      "platform_name": "Windows-11-10.0.26300-SP0",
+      "probe_name": "posix_descendant_cleanup",
+      "status": "UNSUPPORTED_ENVIRONMENT"
+    },
+    {
+      "error": null,
+      "evidence": {
+        "reason": "POSIX dir_fd + O_NOFOLLOW required"
+      },
+      "platform_name": "Windows-11-10.0.26300-SP0",
+      "probe_name": "posix_filesystem_race",
+      "status": "UNSUPPORTED_ENVIRONMENT"
+    },
+    {
+      "error": null,
+      "evidence": {
+        "reason": "Docker daemon unavailable"
+      },
+      "platform_name": "Windows-11-10.0.26300-SP0",
+      "probe_name": "docker_network_egress",
+      "status": "UNSUPPORTED_ENVIRONMENT"
+    },
+    {
+      "error": null,
+      "evidence": {
+        "reason": "Docker daemon unavailable"
+      },
+      "platform_name": "Windows-11-10.0.26300-SP0",
+      "probe_name": "docker_worker_auth",
+      "status": "UNSUPPORTED_ENVIRONMENT"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+# AEGIS M3.1 Iteration 2 — File Hash Manifest
+
+2affe0aa3d89dc36e2d75dbdbfd4270fb142c6f1de30967c212a18cc3b4091bd  aegis/authority_service/server.py
+7e4cc637ad0a76ff8c8bb08c9ec02d44304a397d6c6c8d551f255389fa8e61a7  aegis/authority_service/client.py
+ebebdcca0e9b80a59f2c80e239ffcf47d11e2b6e5492ab42eab4e7abbe88049b  aegis/authority_service/storage/revocation_store.py
+d3748d4a82cf6888d8782beadcf7e5895bb15012749d28a3e336d7632a17ebe0  tests/integration/test_m31_authority_service.py

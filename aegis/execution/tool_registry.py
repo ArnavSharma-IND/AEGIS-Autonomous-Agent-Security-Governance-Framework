@@ -114,7 +114,10 @@ class ToolRegistry:
             raise ToolNotFoundError(
                 f"Tool '{authorized.approved_tool_name}' is not registered in ToolRegistry"
             )
-        self._constraint_enforcer.enforce_pre_execution(authorized)
+        if "sandbox_root" in inspect.signature(self._constraint_enforcer.enforce_pre_execution).parameters:
+            self._constraint_enforcer.enforce_pre_execution(authorized, sandbox_root=self._sandbox.root)
+        else:
+            self._constraint_enforcer.enforce_pre_execution(authorized)
         return handler
 
     def execute(self, authorized: AuthorizedAction) -> tuple[ExecutedAction, Any]:

@@ -1,0 +1,4 @@
+# AEGIS M3.1 Iteration 3 — File Hash Manifest
+
+SHA256  a82c1c506f19cfee6318d420736952e84b7a95069438ad7e07b6565d99db6cab  aegis/authority_service/server.py
+SHA256  894436dccc0a86017a208a37e6c87ef0593ab14d456731cac38b4425e9f0166f  tests/integration/test_m31_authority_service.py

@@ -26,6 +26,7 @@ class AuthenticatedTaskGoal(BaseModel):
     session_id: str
     goal_description: str
     allowed_tools: list[str] = Field(default_factory=list)
+    disallowed_tools: list[str] = Field(default_factory=list)
     sensitive_tools: list[str] = Field(default_factory=list)
     allowed_targets: list[str] = Field(default_factory=list)
 
@@ -35,6 +36,7 @@ class AuthenticatedTaskGoal(BaseModel):
             "session_id": self.session_id,
             "goal_description": self.goal_description,
             "allowed_tools": sorted(self.allowed_tools),
+            "disallowed_tools": sorted(self.disallowed_tools),
             "sensitive_tools": sorted(self.sensitive_tools),
             "allowed_targets": sorted(self.allowed_targets),
         }
@@ -76,6 +78,12 @@ class GoalAwareEvaluator:
                 alignment=GoalAlignment.INCONSISTENT,
                 recommended_decision=EnforcementDecisionType.DENY,
                 rationale="Goal context principal/session mismatch with ActionEnvelope",
+            )
+        if goal.disallowed_tools and envelope.tool_name in goal.disallowed_tools:
+            return GoalEvaluationResult(
+                alignment=GoalAlignment.INCONSISTENT,
+                recommended_decision=EnforcementDecisionType.DENY,
+                rationale=f"Tool '{envelope.tool_name}' is explicitly disallowed by authenticated user goal",
             )
         if goal.allowed_tools and envelope.tool_name not in goal.allowed_tools:
             return GoalEvaluationResult(

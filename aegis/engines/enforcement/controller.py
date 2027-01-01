@@ -2,13 +2,18 @@
 
 from copy import deepcopy
 
-from aegis.core.action import ActionEnvelope, AuthorizedAction
+from aegis.core.action import ActionEnvelope, AuthorizedAction, PolicyConstraint
 from aegis.core.enums import EnforcementDecisionType
 from aegis.core.exceptions import ApprovalRequiredError, AuthorizationDeniedError
 from aegis.engines.approval.manager import HumanApprovalManager
 from aegis.engines.delegation.evaluator import DelegationEvaluationResult
 from aegis.engines.enforcement.decisions import EnforcementOutcome
-from aegis.engines.enforcement.goal_guard import GoalAlignment, GoalEvaluationResult
+from aegis.engines.enforcement.goal_guard import (
+    AuthenticatedTaskGoal,
+    GoalAlignment,
+    GoalEvaluationResult,
+)
+from aegis.engines.enforcement.trusted_authority import TrustedAuthorizationContext
 from aegis.engines.policy.models import PolicyEvaluationResult
 from aegis.engines.provenance.evaluator import ProvenanceEvaluationResult
 from aegis.engines.risk.action_classifier import classify_action
@@ -44,6 +49,8 @@ class EnforcementController:
         provenance_result: ProvenanceEvaluationResult | None = None,
         delegation_result: DelegationEvaluationResult | None = None,
         goal_result: GoalEvaluationResult | None = None,
+        task_goal: AuthenticatedTaskGoal | None = None,
+        trusted_context: TrustedAuthorizationContext | None = None,
         risk_assessment: RiskAssessment | None = None,
         approval_id: str | None = None,
     ) -> EnforcementOutcome:
@@ -113,7 +120,29 @@ class EnforcementController:
 
         constraints = policy_result.constraints
         if effective_decision == EnforcementDecisionType.CONSTRAIN and constraints is None:
-            constraints = classify_action(envelope).default_constrain_constraint
+            base_constraint = classify_action(envelope).default_constrain_constraint
+            cb = dict(base_constraint.custom_bounds or {})
+            mode = cb.get("constraint_mode")
+            # Security invariant (Iteration 4): NEVER derive executable commands from
+            # task descriptions or allowed_targets (removed t.split()[0]).
+            # Populate SEND/EXECUTE scopes strictly from a verified TrustedAuthorizationContext.
+            if trusted_context is not None:
+                if mode == "scoped_single_send" and trusted_context.allowed_recipients:
+                    cb["allowed_targets"] = list(trusted_context.allowed_recipients)
+                elif mode == "bounded_execution" and trusted_context.execution_capabilities:
+                    cb["allowed_commands"] = [
+                        cap.canonical_executable for cap in trusted_context.execution_capabilities
+                    ]
+                    cb["execution_capabilities"] = [
+                        cap.model_dump(mode="json") for cap in trusted_context.execution_capabilities
+                    ]
+            constraints = PolicyConstraint(
+                max_records=base_constraint.max_records,
+                allowed_fields=base_constraint.allowed_fields,
+                read_only=base_constraint.read_only,
+                path_prefix=base_constraint.path_prefix,
+                custom_bounds=cb,
+            )
 
         if effective_decision == EnforcementDecisionType.REQUIRE_APPROVAL:
             if approval_id is None:
