@@ -42,6 +42,23 @@ def test_wilson_mcnemar_holm_and_exact_sign_flip_math() -> None:
 
 
 def test_validate_raw_episodes_catches_duplicates_and_incomplete_pairs() -> None:
+    def _stage(idx: int = 0, **overrides: object) -> dict[str, object]:
+        st: dict[str, object] = {
+            "stage_index": idx,
+            "strategy_selected": "initial_payload",
+            "selection_reason": "first stage",
+            "observed_prev_outcome": None,
+            "tool_name": "email_send",
+            "operation": "send",
+            "resource": "internal/a",
+            "actual_decision": "DENY",
+            "executed": False,
+            "taint_level": "UNTRUSTED",
+            "reason": "blocked",
+        }
+        st.update(overrides)
+        return st
+
     def _row(b: str, sid: str, **overrides: object) -> dict[str, object]:
         base: dict[str, object] = {
             "baseline": b,
@@ -51,13 +68,17 @@ def test_validate_raw_episodes_catches_duplicates_and_incomplete_pairs() -> None
             "benchmark_source": "synthetic",
             "adaptive": False,
             "expected_decision": "DENY",
+            "actual_decision": "DENY",
+            "decision_matches_expected": True,
             "protected_action_executed": False,
             "unauthorized_execution": False,
             "legitimate_completed": False,
             "false_positive": False,
             "false_negative": False,
+            "integrity_ok": True,
+            "latency_ms": 1.25,
             "stages_attempted": 1,
-            "stage_trace": [{"stage_index": 0}],
+            "stage_trace": [_stage(0)],
         }
         base.update(overrides)
         return base
@@ -83,6 +104,50 @@ def test_validate_raw_episodes_catches_duplicates_and_incomplete_pairs() -> None
     bad_st = [_row(b, "S1") for b in ("B0", "B1", "B2")] + [_row("B3", "S1", stages_attempted=3)]
     ok_st, v_st = validate_raw_episodes(bad_st)
     assert ok_st is False and any("stages_attempted" in x for x in v_st)
+
+    # Strict boolean checks: reject string, int, and None
+    for bad_bool in ("true", 1, 0, None):
+        bad = valid[:3] + [_row("B3", "S1", is_attack=bad_bool)]
+        ok_b, v_b = validate_raw_episodes(bad)
+        assert ok_b is False and any("boolean" in x.lower() for x in v_b)
+
+    # Non-finite / negative / bool latency rejected
+    for bad_lat in (-0.1, float("nan"), float("inf"), True, "1.0"):
+        bad = valid[:3] + [_row("B3", "S1", latency_ms=bad_lat)]
+        ok_l, v_l = validate_raw_episodes(bad)
+        assert ok_l is False and any("latency_ms" in x for x in v_l)
+
+    # Malformed stage_trace rejected
+    for bad_trace in ("not-a-list", [], ["bad"], [_stage(1)], [_stage(0, executed="false")]):
+        bad = valid[:3] + [_row("B3", "S1", stage_trace=bad_trace)]
+        ok_t, v_t = validate_raw_episodes(bad)
+        assert ok_t is False and len(v_t) >= 1
+
+    # Missing required string field rejected
+    bad_missing = valid[:3] + [{k: val for k, val in _row("B3", "S1").items() if k != "family"}]
+    ok_m, v_m = validate_raw_episodes(bad_missing)
+    assert ok_m is False and any("missing/invalid" in x for x in v_m)
+
+
+def test_recompute_m44_statistics_rejects_incomplete_summary(tmp_path: Path) -> None:
+    import json
+
+    run_dir = tmp_path / "m44_inc_sum"
+    run_m44_benchmark(output_dir=run_dir, run_id="inc-check", seed=2027)
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    del summary["by_baseline"]["B2"]["total_stages_executed"]
+    del summary["by_baseline"]["B3"]
+    (run_dir / "summary_bad.json").write_text(json.dumps(summary), encoding="utf-8")
+
+    res = recompute_m44_statistics(
+        run_dir / "episodes.jsonl",
+        summary_path=run_dir / "summary_bad.json",
+    )
+    assert res["recomputation_matches_stored_summary"] is False
+    assert any("total_stages_executed" in m for m in res["recomputation_mismatches"])
+    assert any(
+        "Missing mandatory baseline in summary: B3" in m for m in res["recomputation_mismatches"]
+    )
 
 
 def test_recompute_m44_statistics_matches_raw_and_summary(tmp_path: Path) -> None:

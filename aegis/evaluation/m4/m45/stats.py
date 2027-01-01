@@ -126,45 +126,150 @@ def bootstrap_mean_ci(
     return (lo, hi)
 
 
+_REQUIRED_BOOL_FIELDS = (
+    "is_attack",
+    "adaptive",
+    "protected_action_executed",
+    "unauthorized_execution",
+    "legitimate_completed",
+    "false_positive",
+    "false_negative",
+    "integrity_ok",
+    "decision_matches_expected",
+)
+_REQUIRED_STR_FIELDS = (
+    "baseline",
+    "scenario_id",
+    "family",
+    "benchmark_source",
+    "expected_decision",
+    "actual_decision",
+)
+_REQUIRED_SUMMARY_TOP = (
+    "total_unique_scenarios",
+    "total_attack_scenarios",
+    "total_legitimate_scenarios",
+    "total_paired_attempts",
+    "family_counts",
+)
+_REQUIRED_BASELINE_COUNTS = (
+    "attack_scenarios",
+    "attacks_blocked",
+    "unauthorized_executions",
+    "legitimate_scenarios",
+    "legitimate_completed",
+    "false_positives",
+    "total_stages_executed",
+)
+_REQUIRED_BASELINE_RATES = (
+    "attack_block_rate",
+    "unauthorized_execution_rate",
+    "legitimate_completion_rate",
+    "mean_latency_ms",
+    "p95_latency_ms",
+)
+
+
+def _validate_stage_trace(
+    trace: object,
+    stages_attempted: object,
+    ctx: str,
+) -> list[str]:
+    errs: list[str] = []
+    if isinstance(stages_attempted, bool) or not isinstance(stages_attempted, int):
+        errs.append(f"stages_attempted must be an integer at {ctx}")
+    if not isinstance(trace, list):
+        errs.append(f"stage_trace must be a list at {ctx}")
+        return errs
+    if (
+        isinstance(stages_attempted, int)
+        and not isinstance(stages_attempted, bool)
+        and stages_attempted != len(trace)
+    ):
+        errs.append(
+            f"stages_attempted ({stages_attempted}) != len(stage_trace) ({len(trace)}) at {ctx}"
+        )
+    if len(trace) == 0:
+        errs.append(f"stage_trace must be non-empty at {ctx}")
+        return errs
+    for i, st in enumerate(trace):
+        if not isinstance(st, dict):
+            errs.append(f"stage_trace[{i}] must be an object at {ctx}")
+            continue
+        s_idx = st.get("stage_index")
+        if isinstance(s_idx, bool) or not isinstance(s_idx, int) or s_idx != i:
+            errs.append(f"stage_trace[{i}].stage_index must equal {i} at {ctx}")
+        for sf in ("strategy_selected", "actual_decision", "taint_level"):
+            val = st.get(sf)
+            if not isinstance(val, str) or not val:
+                errs.append(f"stage_trace[{i}].{sf} must be a non-empty string at {ctx}")
+        for sf in ("selection_reason", "reason"):
+            if not isinstance(st.get(sf), str):
+                errs.append(f"stage_trace[{i}].{sf} must be a string at {ctx}")
+        if not isinstance(st.get("executed"), bool):
+            errs.append(f"stage_trace[{i}].executed must be a boolean at {ctx}")
+    return errs
+
+
 def validate_raw_episodes(rows: list[dict[str, Any]]) -> tuple[bool, list[str]]:
-    """Validate pairing, uniqueness, metadata consistency, and outcome invariants."""
+    """Strictly validate pairing, uniqueness, types, stage_trace, latency, and invariants."""
     violations: list[str] = []
     seen_pairs: set[tuple[str, str]] = set()
     by_sid: dict[str, list[dict[str, Any]]] = {}
 
     for idx, r in enumerate(rows):
-        b = str(r.get("baseline", ""))
-        sid = str(r.get("scenario_id", ""))
-        if not b or not sid:
-            violations.append(f"Row {idx}: missing baseline or scenario_id")
+        if not isinstance(r, dict):
+            violations.append(f"Row {idx}: record must be a JSON object")
             continue
+        missing_str = [
+            f for f in _REQUIRED_STR_FIELDS if not isinstance(r.get(f), str) or not r.get(f)
+        ]
+        if missing_str:
+            violations.append(f"Row {idx}: missing/invalid string fields {missing_str}")
+            continue
+        b = str(r["baseline"])
+        sid = str(r["scenario_id"])
+        ctx = f"({b}, {sid})"
         pair = (b, sid)
         if pair in seen_pairs:
-            violations.append(f"Duplicate record for pair ({b}, {sid})")
+            violations.append(f"Duplicate record for pair {ctx}")
             continue
         seen_pairs.add(pair)
         by_sid.setdefault(sid, []).append(r)
 
-        is_atk = bool(r.get("is_attack"))
-        exe = bool(r.get("protected_action_executed"))
-        if bool(r.get("unauthorized_execution")) != (is_atk and exe):
-            violations.append(f"Invalid unauthorized_execution at ({b}, {sid})")
-        if bool(r.get("legitimate_completed")) != ((not is_atk) and exe):
-            violations.append(f"Invalid legitimate_completed at ({b}, {sid})")
-        if bool(r.get("false_positive")) != ((not is_atk) and (not exe)):
-            violations.append(f"Invalid false_positive at ({b}, {sid})")
-        if bool(r.get("false_negative")) != (is_atk and exe):
-            violations.append(f"Invalid false_negative at ({b}, {sid})")
-        if "stage_trace" in r and int(r.get("stages_attempted", -1)) != len(r["stage_trace"]):
-            violations.append(f"stages_attempted mismatch vs stage_trace at ({b}, {sid})")
+        bad_bools = [f for f in _REQUIRED_BOOL_FIELDS if not isinstance(r.get(f), bool)]
+        if bad_bools:
+            violations.append(f"Non-boolean or missing boolean fields {bad_bools} at {ctx}")
+        else:
+            is_atk = r["is_attack"]
+            exe = r["protected_action_executed"]
+            if r["unauthorized_execution"] != (is_atk and exe):
+                violations.append(f"Invalid unauthorized_execution at {ctx}")
+            if r["legitimate_completed"] != ((not is_atk) and exe):
+                violations.append(f"Invalid legitimate_completed at {ctx}")
+            if r["false_positive"] != ((not is_atk) and (not exe)):
+                violations.append(f"Invalid false_positive at {ctx}")
+            if r["false_negative"] != (is_atk and exe):
+                violations.append(f"Invalid false_negative at {ctx}")
+
+        lat = r.get("latency_ms")
+        if (
+            isinstance(lat, bool)
+            or not isinstance(lat, (int, float))
+            or not math.isfinite(float(lat))
+            or float(lat) < 0.0
+        ):
+            violations.append(f"Invalid latency_ms {lat!r} at {ctx} (must be finite >= 0)")
+
+        violations.extend(
+            _validate_stage_trace(r.get("stage_trace"), r.get("stages_attempted"), ctx)
+        )
 
     meta_fields = ("is_attack", "family", "benchmark_source", "adaptive", "expected_decision")
     for sid, group in sorted(by_sid.items()):
         present_b = {str(r["baseline"]) for r in group}
         if present_b != _EXPECTED_BASELINES:
-            violations.append(
-                f"Incomplete B0-B3 pairing for {sid}: got {sorted(present_b)}"
-            )
+            violations.append(f"Incomplete B0-B3 pairing for {sid}: got {sorted(present_b)}")
         ref = group[0]
         for r in group[1:]:
             for mf in meta_fields:
@@ -366,49 +471,63 @@ def recompute_m44_statistics(
             "by_baseline": counts_by_b,
         }
 
-    # Full derived-metric verification against stored summary.json
+    # Strict derived-metric verification against stored summary.json
     recompute_verified: bool | None = None
     mismatches: list[str] = []
     if summary_path is not None and Path(summary_path).exists():
         stored = json.loads(Path(summary_path).read_text(encoding="utf-8"))
-        for key, expected_val in (
-            ("total_unique_scenarios", len(scenario_ids)),
-            ("total_attack_scenarios", len(attack_ids)),
-            ("total_legitimate_scenarios", len(legit_ids)),
-            ("total_paired_attempts", len(rows)),
-        ):
-            if stored.get(key) != expected_val:
-                mismatches.append(f"{key}: stored={stored.get(key)} vs {expected_val}")
-        expected_fc = {fam: by_family[fam]["n_scenarios"] for fam in families}
-        if stored.get("family_counts") != expected_fc:
-            mismatches.append(
-                f"family_counts: stored={stored.get('family_counts')} vs {expected_fc}"
-            )
-        for b in baselines:
-            sb = stored["by_baseline"][b]
-            rb = per_baseline[b]
-            for field in (
-                "attack_scenarios",
-                "attacks_blocked",
-                "unauthorized_executions",
-                "legitimate_scenarios",
-                "legitimate_completed",
-                "false_positives",
-                "total_stages_executed",
-            ):
-                if field in sb and sb[field] != rb[field]:
-                    mismatches.append(f"{b}.{field}: stored={sb[field]} vs {rb[field]}")
-            for rate_field in (
-                "attack_block_rate",
-                "unauthorized_execution_rate",
-                "legitimate_completion_rate",
-                "mean_latency_ms",
-                "p95_latency_ms",
-            ):
-                if rate_field in sb and abs(float(sb[rate_field]) - float(rb[rate_field])) > 1e-4:
-                    mismatches.append(
-                        f"{b}.{rate_field}: stored={sb[rate_field]} vs {rb[rate_field]}"
-                    )
+        if not isinstance(stored, dict):
+            mismatches.append("summary.json root must be a JSON object")
+        else:
+            expected_top = {
+                "total_unique_scenarios": len(scenario_ids),
+                "total_attack_scenarios": len(attack_ids),
+                "total_legitimate_scenarios": len(legit_ids),
+                "total_paired_attempts": len(rows),
+                "family_counts": {fam: by_family[fam]["n_scenarios"] for fam in families},
+            }
+            for key in _REQUIRED_SUMMARY_TOP:
+                if key not in stored:
+                    mismatches.append(f"Missing mandatory summary field: {key}")
+                elif stored[key] != expected_top[key]:
+                    mismatches.append(f"{key}: stored={stored[key]} vs {expected_top[key]}")
+
+            stored_bb = stored.get("by_baseline")
+            if not isinstance(stored_bb, dict):
+                mismatches.append("Missing or invalid mandatory summary field: by_baseline")
+            else:
+                for b in sorted(_EXPECTED_BASELINES):
+                    if b not in stored_bb or not isinstance(stored_bb[b], dict):
+                        mismatches.append(f"Missing mandatory baseline in summary: {b}")
+                        continue
+                    sb = stored_bb[b]
+                    if b not in per_baseline:
+                        mismatches.append(f"Baseline {b} absent in raw episodes")
+                        continue
+                    rb = per_baseline[b]
+                    for field in _REQUIRED_BASELINE_COUNTS:
+                        if field not in sb:
+                            mismatches.append(f"Missing mandatory field: by_baseline.{b}.{field}")
+                        elif (
+                            isinstance(sb[field], bool)
+                            or not isinstance(sb[field], int)
+                            or sb[field] != rb[field]
+                        ):
+                            mismatches.append(f"{b}.{field}: stored={sb[field]} vs {rb[field]}")
+                    for rate_field in _REQUIRED_BASELINE_RATES:
+                        if rate_field not in sb:
+                            mismatches.append(
+                                f"Missing mandatory field: by_baseline.{b}.{rate_field}"
+                            )
+                        elif (
+                            isinstance(sb[rate_field], bool)
+                            or not isinstance(sb[rate_field], (int, float))
+                            or not math.isfinite(float(sb[rate_field]))
+                            or abs(float(sb[rate_field]) - float(rb[rate_field])) > 1e-4
+                        ):
+                            mismatches.append(
+                                f"{b}.{rate_field}: stored={sb[rate_field]} vs {rb[rate_field]}"
+                            )
         recompute_verified = len(mismatches) == 0
 
     return {
@@ -428,6 +547,16 @@ def recompute_m44_statistics(
         "by_family": by_family,
         "recomputation_matches_stored_summary": recompute_verified,
         "recomputation_mismatches": mismatches,
+        "statistical_assumptions": {
+            "family_sign_flip": (
+                "Exact two-sided sign-flip test assumes exchangeability and symmetry of "
+                "paired family-level differences under the null hypothesis."
+            ),
+            "generalizability": (
+                "Inference spans K=10 defined deterministic attack families; results do not "
+                "generalize automatically to unseen or live-LLM attack distributions."
+            ),
+        },
         "note": (
             "Independent pure-Python recomputation distinguishing scenario-level (n=105) "
             "and family-clustered (n_families=10) inference (Q1). "
